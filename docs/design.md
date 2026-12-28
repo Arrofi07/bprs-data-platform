@@ -411,10 +411,9 @@ Dec 2024 unit change.
 
 S3 buckets (versioning, encryption, public access block, lifecycle rules) · Glue databases
 and the silver table (partition projection) · Athena workgroups · DynamoDB table · read-only
-IAM user for the dashboard.
+IAM user for the dashboard. The Terraform state is in the data bucket (`terraform/`).
 
-Added in Phase 5: OIDC provider and IAM role for GitHub · CloudWatch alarm and SNS topic ·
-Terraform state in S3.
+Added in Phase 5: OIDC provider and IAM role for GitHub · CloudWatch alarm and SNS topic.
 
 `terraform apply` stays a manual step on the laptop. Doing it from GitHub would need a role
 that may change almost everything in the account, from a public repository.
@@ -618,8 +617,8 @@ Scope: the laptop only downloads. GitHub builds and tests gold every day, remind
 reports are due, and an alarm on AWS watches GitHub. No server.
 
 **Steps**, each shown working before the next one starts:
-1. **Move the Terraform state to S3.** It exists only on the laptop now; if it is lost,
-   Terraform no longer knows what it built.
+1. **Move the Terraform state to S3**, so that it survives a lost laptop.
+   *Done 2026-12-28: `terraform/dev.tfstate` in the data bucket, with old versions kept.*
 2. **Give GitHub access to AWS** through OIDC, with the limited role of §7.2. Prove both
    sides: it can read silver, and it cannot write there.
 3. **Daily build**: if silver or `dbt/` has changed, build and test in `bprs_test_gold`, then
