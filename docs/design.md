@@ -226,7 +226,7 @@ Consequences:
 - A quarter that OJK publishes late is never dropped, and never blocks the queue.
 - Corrections that a bank publishes later are picked up for the latest 4 quarters.
 
-### 4.3 Airflow DAGs (`bprs_transform` is built, `bprs_extract` is planned)
+### 4.3 Airflow DAGs (Phase 4)
 
 Two DAGs, because the two halves will run in different places. They never pass files or
 messages to each other: `bprs_extract` leaves its result in S3 and DynamoDB, and
@@ -257,7 +257,7 @@ Rules:
   it already downloaded.
 - **OJK is asked by one task at a time**, and Airflow does not retry `load_unit`: the
   downloader already tries each report 3 times, and the planner retries on the next run.
-- **If 3 units in a row fail, the rest fail at once** without contacting OJK, as in
+- **If 3 units in a row fail, the rest are skipped** without contacting OJK, as in
   `bprs run`. Their state is not touched, so they stay due.
 - **`dbt_build` depends on the data, not on the run.** A failed build is repeated on the
   next run even if no unit was due. A `dbt build` started by hand does not update
@@ -584,6 +584,8 @@ hand. Docker uses the laptop's internet connection, so OJK answers.
 3. **`bprs_transform`**, the shorter one, including `built_from` in the state table.
    *Done 2026-12-28: one run built gold from Airflow, the next found nothing to do.*
 4. **`bprs_extract`**, including the stop after 3 failures.
+   *Done 2026-12-28: ran with nothing due; the stop was tested with made-up failures.
+   Loading real files is part of step 5.*
 5. **Break it on purpose** and check every "Done when" item in a separate `test`
    environment (own DynamoDB table and S3 folder). It uses copies of files we already have,
    so OJK gets no extra requests. Deleted afterwards.

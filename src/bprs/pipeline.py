@@ -4,7 +4,7 @@ import hashlib
 import json
 import time
 from collections.abc import Callable
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import UTC, date, datetime
 from io import BytesIO
 from typing import Protocol
@@ -163,6 +163,26 @@ def _next_state(
     return UnitState(status, attempts, now, rows, hashes or {}, reason)
 
 
+def run_unit(
+    unit: Unit,
+    previous: UnitState | None,
+    storage: Storage,
+    state_store: StateStore,
+    source: Source,
+) -> tuple[UnitState, Exception | None]:
+    """Process one unit and save its state. Return the state and, if it failed, the error."""
+    error = None
+    try:
+        state, changed = process_unit(unit, previous, storage, source)
+    except Exception as caught:  # one bad bank-quarter must not stop the others
+        error, changed = caught, False
+        state = _next_state(previous, "failed", utc_now(), reason=repr(error)[:500])
+        if unit.reason == "recheck":  # the loaded data is still there and still right
+            state = replace(previous, reason=f"recheck failed: {error!r}"[:500])
+    state_store.save(unit.bank_code, unit.period, state, changed)
+    return state, error
+
+
 def run_units(
     units: list[Unit],
     states: dict[tuple[str, date], UnitState],
@@ -175,24 +195,9 @@ def run_units(
     for number, unit in enumerate(units, start=1):
         started = time.monotonic()
         previous = states.get((unit.bank_code, unit.period))
-        try:
-            state, changed = process_unit(unit, previous, storage, source)
-            failures_in_a_row = 0
-        except Exception as error:  # one bad bank-quarter must not stop the others
-            failures += 1
-            failures_in_a_row += 1
-            state = _next_state(previous, "failed", utc_now(), reason=repr(error)[:500])
-            if unit.reason == "recheck":  # the loaded data is still there and still right
-                state = UnitState(
-                    "loaded",
-                    previous.attempts,
-                    previous.last_attempt_at,
-                    previous.rows_loaded,
-                    previous.hashes,
-                    f"recheck failed: {error!r}"[:500],
-                )
-            changed = False
-        state_store.save(unit.bank_code, unit.period, state, changed)
+        state, error = run_unit(unit, previous, storage, state_store, source)
+        failures += bool(error)
+        failures_in_a_row = failures_in_a_row + 1 if error else 0
         print(
             f"[{number}/{len(units)}] {unit.bank_code} {unit.period} {unit.reason}: "
             f"{state.status}, {state.rows_loaded} rows, {time.monotonic() - started:.0f}s"

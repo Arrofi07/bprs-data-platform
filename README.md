@@ -42,8 +42,9 @@ uv run dbt build --project-dir dbt --profiles-dir dbt
 uv run streamlit run dashboard/app.py
 ```
 
-Airflow is being added (Phase 4). It runs in Docker, with your `aws login`. So far it has one
-workflow, `bprs_transform`, which runs dbt when there is new data:
+Airflow is being added (Phase 4). It runs in Docker, with your `aws login`. It has two
+workflows, started by hand: `bprs_extract` loads what is missing (like `bprs run`), then
+starts `bprs_transform`, which runs dbt if there is new data:
 
 ```
 docker compose up -d --build     # then open http://localhost:8080

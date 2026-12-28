@@ -17,6 +17,7 @@ x-airflow: &airflow
     AIRFLOW__API_AUTH__JWT_SECRET_CMD: cat /opt/airflow/secrets/jwt_secret
     AIRFLOW__API__SECRET_KEY_CMD: cat /opt/airflow/secrets/api_secret_key
     AIRFLOW__API__WORKERS: 1
+    AIRFLOW__DAG_PROCESSOR__REFRESH_INTERVAL: 30 # look for new workflow files every 30 s
   volumes:
     - ./airflow/dags:/opt/airflow/dags:ro
     - logs:/opt/airflow/logs
@@ -75,6 +76,7 @@ services:
     environment:
       <<: *settings
       BPRS_ENV: dev
+      BPRS_BUCKET: bprs-data-2751f97e2802ea608019a1e1f2
       AWS_PROFILE: bprs
       AWS_DEFAULT_REGION: eu-north-1
       DBT_TARGET_PATH: /tmp/dbt/target # the project folder itself is read-only
@@ -82,6 +84,7 @@ services:
     volumes:
       - ./airflow/dags:/opt/airflow/dags:ro
       - ./dbt:/opt/airflow/dbt:ro
+      - ./config/pipeline.yml:/opt/bprs/pipeline.yml:ro
       - ~/.aws:/home/airflow/.aws # writable, because the login renews its keys there
       - logs:/opt/airflow/logs
       - secrets:/opt/airflow/secrets
