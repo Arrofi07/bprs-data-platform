@@ -203,6 +203,7 @@ dependencies = [
     { name = "boto3", extra = ["crt"] },
     { name = "openpyxl" },
     { name = "pyarrow" },
+    { name = "pyyaml" },
     { name = "requests" },
 ]
 
@@ -225,6 +226,7 @@ requires-dist = [
     { name = "boto3", extras = ["crt"], specifier = ">=1.42" },
     { name = "openpyxl", specifier = ">=3.1" },
     { name = "pyarrow", specifier = ">=18" },
+    { name = "pyyaml", specifier = ">=6" },
     { name = "requests", specifier = ">=2.32" },
 ]
 

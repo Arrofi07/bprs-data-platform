@@ -9,7 +9,7 @@ OJK → laptop → S3 (Excel → Parquet) → Athena + dbt → Streamlit dashboa
 
 **Live dashboard:** https://bprs-dashboard.streamlit.app
 
-**Status:** Phase 2 of 6 is done: three banks, with quarterly trends.
+**Status:** Phase 3 of 6 is done: three banks, with their full history since 2020.
 Daily runs with Airflow come later. Plan, data model and decisions:
 [docs/design.md](docs/design.md).
 
@@ -18,8 +18,8 @@ Daily runs with Airflow come later. Plan, data model and decisions:
 | `src/bprs` | Command line tool: downloads reports and turns them into one table |
 | `dbt` | Converts units, builds the key metrics and tests them |
 | `dashboard` | Streamlit page that reads the finished table |
-| `infra/terraform` | S3, Glue and Athena |
-| `config/pipeline.yml` | List of banks |
+| `infra/terraform` | S3, Glue, Athena and DynamoDB |
+| `config/pipeline.yml` | List of banks and batch settings |
 
 ## Run it
 
@@ -31,10 +31,12 @@ uv run bprs parse --bank 620004 --period 2023-09 --csv data/report.csv
 uv run pytest
 ```
 
-With an AWS login (`export AWS_PROFILE=bprs`), add `--data s3://<bucket>/dev` to both
-`bprs` commands, then:
+With an AWS login (`export AWS_PROFILE=bprs`), `bprs run` finds and loads every quarter that
+is missing, and remembers the result in DynamoDB. Then dbt builds the tables:
 
 ```
+uv run bprs plan --data s3://<bucket>/dev
+uv run bprs run --data s3://<bucket>/dev
 uv run dbt build --project-dir dbt --profiles-dir dbt
 uv run streamlit run dashboard/app.py
 ```

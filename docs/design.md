@@ -107,6 +107,14 @@ Verified on 2026-12-28 (3 banks, 2024-Q3 to 2025-Q2):
   (decision 22).
 - **OJK is slow**: 5–15 seconds per report.
 
+Verified on 2026-12-28 (3 banks, full history since 2020-Q1), all for bank 620006:
+- **An asset quality report can be incomplete**: in 2025-Q4 *Piutang Murabahah* is all zeros
+  there, but Rp 75 bn on the balance sheet. NPF gross is not calculated when the report
+  covers less than 90% of the financing on the balance sheet (decision 23).
+- **Reports can be missing**: 2026-Q2 has no `kualitas_aset`, 2026-Q3 has no reports yet.
+- **2024-Q1 ratios are doubtful too**: published NPF gross is 30.73%, its own asset quality
+  report gives 20.47%.
+
 ### 2.4 Politeness
 A run handles at most 30 bank-quarters: 30 × 9 reports × 2 requests = **540 requests**,
 with a fixed delay between requests and bounded retries. Outside the backfill, most
@@ -257,17 +265,16 @@ Settings: `catchup=False`, `max_active_runs=1`, limited per-task concurrency
 start_period: "2020-03"
 publication_lag_days: 60
 max_units_per_run: 30
-failed_attempts_before_alert: 4
+failed_attempts_before_slowdown: 4
 retry_after_days: 7
 no_data_weekly_attempts: 8
 slow_retry_days: 30        # no_data after the weekly attempts, and rechecks
 recheck_quarters: 4
 http: {request_delay_seconds: 1.0, timeout_seconds: 60, retries: 3}
 banks:
-  # 620004 is the first slice; add the other two in Phase 2
   - {code: "620004", name: "PT Bank Perekonomian Rakyat Syariah Amanah Ummah"}
-  # - {code: "620002", name: "PT Bank Perekonomian Rakyat Syariah Amanah Rabbaniah"}
-  # - {code: "620006", name: "PT Bank Perekonomian Rakyat Syariah Hasanah Mandiri"}
+  - {code: "620002", name: "PT Bank Perekonomian Rakyat Syariah Amanah Rabbaniah"}
+  - {code: "620006", name: "PT Bank Perekonomian Rakyat Syariah Hasanah Mandiri"}
 ```
 These three banks are the starting set; more are added in Phase 6.
 
@@ -324,7 +331,7 @@ renumbers lines, and stops repeated labels from colliding.
 | `status` | `loaded` / `partial` / `no_data` / `failed` / `unavailable` |
 | `attempts` | `1` (attempts in a row with the current status) |
 | `last_attempt_at` | ISO timestamp |
-| `reports` | per-report status, byte size, `content_hash` |
+| `hashes` | per report the hash of its cell values; a report without one is missing |
 | `rows_loaded` | `412` |
 | `reason` | why a unit is `unavailable`, or the last error |
 
@@ -380,6 +387,7 @@ dbt tests, run whenever silver has changed since the last successful build, and 
 - **Asset quality**: the five quality classes add up to `jumlah` for every account.
 - **Metric definitions**: each definition matches exactly one line per bank-quarter
   whose source report was loaded, which catches OJK renaming a line.
+- **Calculated NPF gross**: a few gaps give a warning, more than 5 an error.
 - **Ranges**: ratios within reasonable bounds (e.g. NPF between 0 and 100%).
 - **Identity**: the bank name in the report header matches the configured bank.
 
@@ -542,11 +550,17 @@ in 2024-Q4). Key metrics are not affected, because they match both names.
 - Backfill 620004 first; add the other two banks only after it passes
 
 **Done when**
-- [ ] 620004: every eligible quarter since 2020-Q1 is loaded or has a recorded reason,
+- [x] 620004: every eligible quarter since 2020-Q1 is loaded or has a recorded reason,
       and all dbt tests pass
-- [ ] The same is true for the other two banks
-- [ ] An interrupted backfill resumes without repeating loaded work
-- [ ] The dashboard shows the full history with YoY growth
+- [x] The same is true for the other two banks
+- [x] An interrupted backfill resumes without repeating loaded work
+- [x] The dashboard shows the full history with YoY growth
+
+**Result (2026-12-28):** 79 of 81 bank-quarters are loaded. The other two are recorded for
+620006: 2026-Q2 is `partial` and 2026-Q3 is `no_data`; both are retried weekly. `bprs plan`
+shows what is due and `bprs run` loads it, started by hand on a laptop. Total assets, net
+profit and published ratios were compared with the source `.xlsx` files: 675 figures, no
+differences.
 
 ### Phase 4: Airflow (local Docker)
 - DAG that only calls functions from the `bprs` package
@@ -619,3 +633,4 @@ in 2024-Q4). Key metrics are not affected, because they match both names.
 | 20 | Gold tables use Iceberg | Hive tables | The Athena workgroup forces its own output location, so Hive tables would land in the results bucket, which is emptied after 7 days |
 | 21 | Show OJK's published FDR, not our own | Calculate it from deposits and financing | Our sums give a different ratio (about 77% against 71.96% for 2024-Q4), so OJK defines it differently |
 | 22 | Show doubtful ratios as published, with a warning | Correct them silently, hide them | The source stays visible. A quarter is marked when published NPF gross is more than 1 percentage point away from our own calculation; errors in other ratios are not detected |
+| 23 | Leave our NPF gross empty when the asset quality report covers less than 90% of financing | Calculate it anyway | An incomplete report gives a wrong figure (11% instead of 45%) and a false warning. Complete reports cover 93–100% |

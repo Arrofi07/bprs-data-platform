@@ -12,11 +12,16 @@ models:
         description: Net profit of this quarter alone; empty if the quarter before is not loaded
       - name: total_aset_qoq_persen
         description: Growth since the quarter before; empty if that quarter is not loaded
+      - name: total_aset_yoy_persen
+        description: Growth since the same quarter a year before; empty if it is not loaded
       - name: npf_gross_persen
         description: As published; empty for older quarters, where OJK does not publish it
       - name: npf_gross_hitung_persen
-        description: Calculated from the asset quality report
-        data_tests: [not_null]
+        description: Calculated from the asset quality report; empty if that is missing or incomplete
+        data_tests:
+          # Single gaps come from OJK; many at once mean that our own calculation broke.
+          - not_null:
+              config: {warn_if: ">0", error_if: ">5"}
       - name: rasio_meragukan
         description: >
           True if published and calculated NPF gross differ by more than 1 percentage point.

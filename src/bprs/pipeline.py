@@ -1,0 +1,206 @@
+"""Takes one bank-quarter from OJK to silver and records the result."""
+
+import hashlib
+import json
+import time
+from collections.abc import Callable
+from dataclasses import asdict
+from datetime import UTC, date, datetime
+from io import BytesIO
+from typing import Protocol
+
+import requests
+from openpyxl import load_workbook
+
+from bprs.config import Http
+from bprs.extract import REPORT_TYPES, fetch_report, new_session
+from bprs.parse import CORE_REPORTS, LAYOUTS, parse_report
+from bprs.planner import Unit
+from bprs.silver import SilverRow, to_parquet
+from bprs.state import UnitState
+from bprs.storage import Storage
+
+# So many failures in a row mean OJK or the connection is down, not the bank-quarter.
+MAX_FAILURES_IN_A_ROW = 3
+
+Source = Callable[[str, date, str], bytes | None]  # bank, period, report -> .xlsx
+
+
+class StateStore(Protocol):
+    def save(self, bank: str, period: date, state: UnitState, silver_changed: bool) -> None: ...
+
+
+def utc_now() -> datetime:
+    return datetime.now(UTC).replace(tzinfo=None)
+
+
+def bronze_key(bank: str, period: date, report: str) -> str:
+    return f"bronze/ojk_bprs/period={period}/bank={bank}/{report}.xlsx"
+
+
+def silver_key(bank: str, period: date) -> str:
+    return f"silver/report_line/period={period}/bank={bank}/data.parquet"
+
+
+class OjkSource:
+    """Downloads one report at a time, with pauses and a few retries."""
+
+    def __init__(self, banks: dict[str, str], http: Http) -> None:
+        self.banks, self.http, self.session = banks, http, new_session()
+
+    def __call__(self, bank: str, period: date, report: str) -> bytes | None:
+        for attempt in range(1, self.http.retries + 1):
+            try:
+                content = fetch_report(
+                    self.session,
+                    bank,
+                    self.banks[bank],
+                    period.year,
+                    period.month,
+                    report,
+                    self.http.request_delay_seconds,
+                    self.http.timeout_seconds,
+                )
+            except (requests.RequestException, ValueError):
+                if attempt == self.http.retries:
+                    raise
+            else:
+                # OJK sometimes answers without a report by mistake, so ask twice.
+                if content is not None or attempt >= min(2, self.http.retries):
+                    return content
+            time.sleep(5 * attempt)
+        return None
+
+
+def content_hash(content: bytes) -> str:
+    """Hash of the cell values: the file itself differs with every download."""
+    sheet = load_workbook(BytesIO(content), data_only=True).active
+    values = [row for row in sheet.iter_rows(values_only=True)]
+    return hashlib.sha256(json.dumps(values, default=str).encode()).hexdigest()
+
+
+def to_silver(
+    content: bytes, report: str, bank: str, period: date, source_file: str, now: datetime
+) -> list[SilverRow]:
+    return [
+        SilverRow(**asdict(line), source_file=source_file, ingested_at=now)
+        for line in parse_report(content, report, bank, period)
+    ]
+
+
+def process_unit(
+    unit: Unit, previous: UnitState | None, storage: Storage, source: Source
+) -> tuple[UnitState, bool]:
+    """Return the new state and whether silver changed."""
+    bank, period = unit.bank_code, unit.period
+    recheck = unit.reason == "recheck"
+    contents = {}
+    for report in REPORT_TYPES:
+        key = bronze_key(bank, period, report)
+        content = None
+        if not recheck:  # keep what an interrupted or incomplete earlier run downloaded
+            try:
+                content = storage.read(key)
+            except FileNotFoundError:
+                pass
+        if content is None:
+            content = source(bank, period, report)
+            if content is not None and not recheck:
+                storage.write(key, content)
+        if content is not None:
+            contents[report] = content
+
+    now = utc_now()
+    hashes = {report: content_hash(content) for report, content in contents.items()}
+    if recheck:
+        missing = previous.hashes.keys() - hashes.keys()
+        if missing or hashes == previous.hashes:
+            note = f"recheck: OJK did not return {', '.join(sorted(missing))}" if missing else ""
+            kept = UnitState(
+                "loaded",
+                previous.attempts + 1,
+                now,
+                previous.rows_loaded,
+                previous.hashes,
+                note,
+            )
+            return kept, False
+
+    if not contents:
+        return _next_state(previous, "no_data", now, reason="OJK returned no report"), False
+
+    # Parse everything before writing, so that a bad file replaces nothing.
+    rows, empty = [], []
+    for report in LAYOUTS:
+        if report in contents:
+            path = storage.path(bronze_key(bank, period, report))
+            found = to_silver(contents[report], report, bank, period, path, now)
+            rows += found
+            if not found and report in CORE_REPORTS:
+                empty.append(report)
+    if recheck:
+        for report, content in contents.items():
+            storage.write(bronze_key(bank, period, report), content)
+    if rows:
+        storage.write(silver_key(bank, period), to_parquet(rows))
+
+    problems = [f"no {report}" for report in REPORT_TYPES if report not in contents]
+    problems += [f"{report} is empty" for report in empty]
+    status = "partial" if problems else "loaded"
+    reason = ", ".join(problems)
+    return _next_state(previous, status, now, len(rows), hashes, reason), bool(rows)
+
+
+def _next_state(
+    previous: UnitState | None,
+    status: str,
+    now: datetime,
+    rows: int = 0,
+    hashes: dict[str, str] | None = None,
+    reason: str = "",
+) -> UnitState:
+    attempts = previous.attempts + 1 if previous and previous.status == status else 1
+    return UnitState(status, attempts, now, rows, hashes or {}, reason)
+
+
+def run_units(
+    units: list[Unit],
+    states: dict[tuple[str, date], UnitState],
+    storage: Storage,
+    state_store: StateStore,
+    source: Source,
+) -> bool:
+    """Process the units one by one, saving the state after each. True if none failed."""
+    failures = failures_in_a_row = 0
+    for number, unit in enumerate(units, start=1):
+        started = time.monotonic()
+        previous = states.get((unit.bank_code, unit.period))
+        try:
+            state, changed = process_unit(unit, previous, storage, source)
+            failures_in_a_row = 0
+        except Exception as error:  # one bad bank-quarter must not stop the others
+            failures += 1
+            failures_in_a_row += 1
+            state = _next_state(previous, "failed", utc_now(), reason=repr(error)[:500])
+            if unit.reason == "recheck":  # the loaded data is still there and still right
+                state = UnitState(
+                    "loaded",
+                    previous.attempts,
+                    previous.last_attempt_at,
+                    previous.rows_loaded,
+                    previous.hashes,
+                    f"recheck failed: {error!r}"[:500],
+                )
+            changed = False
+        state_store.save(unit.bank_code, unit.period, state, changed)
+        print(
+            f"[{number}/{len(units)}] {unit.bank_code} {unit.period} {unit.reason}: "
+            f"{state.status}, {state.rows_loaded} rows, {time.monotonic() - started:.0f}s"
+            + (f" ({state.reason})" if state.reason else ""),
+            flush=True,
+        )
+        if failures_in_a_row == MAX_FAILURES_IN_A_ROW:
+            print("Stopped: too many failures in a row. OJK may be down; try again later.")
+            break
+    print(f"Done: {number if units else 0} of {len(units)} processed, {failures} failed")
+    return failures == 0

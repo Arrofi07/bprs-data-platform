@@ -42,11 +42,8 @@ AMOUNTS = {
         "Laba Bersih as published: January to the end of the quarter",
     ),
 }
-GROWTH = {
-    "total_aset_rupiah": "total_aset_qoq_persen",
-    "dana_pihak_ketiga_rupiah": "dana_pihak_ketiga_qoq_persen",
-    "pembiayaan_rupiah": "pembiayaan_qoq_persen",
-}
+GROWTH = ("total_aset", "dana_pihak_ketiga", "pembiayaan")
+COMPARISONS = {"Year before": "yoy", "Quarter before": "qoq"}
 RATIOS = {
     "kpmm_persen": ("KPMM", "Capital adequacy: capital compared with risk-weighted assets"),
     "npf_net_persen": ("NPF net", "Problem financing after provisions, share of all financing"),
@@ -85,7 +82,8 @@ def load_metrics() -> pd.DataFrame:
         for row in page["ResultSet"]["Rows"]:
             rows.append([cell.get("VarCharValue") for cell in row["Data"]])
     data = pd.DataFrame(rows[1:], columns=rows[0])  # the first row holds the column names
-    numbers = [*AMOUNTS, *GROWTH.values(), *RATIOS]
+    growth = [f"{name}_{kind}_persen" for name in GROWTH for kind in COMPARISONS.values()]
+    numbers = [*AMOUNTS, *growth, *RATIOS]
     data[numbers] = data[numbers].apply(pd.to_numeric)
     data["rasio_meragukan"] = data["rasio_meragukan"] == "true"
     return data
@@ -98,19 +96,20 @@ def rupiah(value: float) -> str:
 
 
 def percent(value: float) -> str:
-    return "Not published" if pd.isna(value) else f"{value:.2f}%"
+    return "Not available" if pd.isna(value) else f"{value:.2f}%"
 
 
-def cards(row: pd.Series, metrics: dict, show, per_row: int) -> None:
+def cards(row: pd.Series, metrics: dict, show, per_row: int, compare: str = "") -> None:
     items = list(metrics.items())
     for start in range(0, len(items), per_row):
         columns = st.columns(per_row)
         for column, (name, (label, explanation)) in zip(columns, items[start:], strict=False):
-            growth = row[GROWTH[name]] if name in GROWTH else None
+            base = name.removesuffix("_rupiah")
+            growth = row[f"{base}_{COMPARISONS[compare]}_persen"] if base in GROWTH else None
             column.metric(
                 label,
                 show(row[name]),
-                delta=None if pd.isna(growth) else f"{growth:+.1f}% vs quarter before",
+                delta=None if pd.isna(growth) else f"{growth:+.1f}% vs {compare.lower()}",
                 delta_color="off",  # growth is not always good news
                 help=explanation,
                 border=True,
@@ -127,11 +126,21 @@ def trend(history: pd.DataFrame, column: str, title: str, unit: str, scale: floa
     axis = [quarter_name(p) for p in pd.period_range(periods.min(), periods.max(), freq="Q")]
     points = pd.DataFrame({"Quarter": history["quarter"], "Value": history[column] / scale})
     dark = st.context.theme.type == "dark"
+    labels = {"labelAngle": 0}
+    if len(axis) > 8:  # no room for every quarter: write only the year, below its Q1
+        labels |= {
+            "values": [name for name in axis if name.endswith("Q1")],
+            "labelExpr": "slice(datum.value, 0, 4)",
+        }
     return (
         alt.Chart(points.dropna(), title=title)
-        .mark_bar(color="#338ced" if dark else "#257de0", size=24, cornerRadiusEnd=4)
+        .mark_bar(
+            color="#338ced" if dark else "#257de0",
+            size=min(24, 190 // len(axis)),
+            cornerRadiusEnd=2,
+        )
         .encode(
-            x=alt.X("Quarter:N", scale=alt.Scale(domain=axis), title=None, axis={"labelAngle": 0}),
+            x=alt.X("Quarter:N", scale=alt.Scale(domain=axis), title=None, axis=labels),
             y=alt.Y("Value:Q", title=unit, axis={"tickCount": 4}),
             tooltip=["Quarter", alt.Tooltip("Value:Q", title=unit, format=",.2f")],
         )
@@ -152,15 +161,16 @@ if data.empty:
     st.info("There is no data yet.")
     st.stop()
 
-bank_filter, quarter_filter, _ = st.columns([3, 1, 2])
+bank_filter, quarter_filter, compare_filter = st.columns([3, 1, 1])
 bank = bank_filter.selectbox("Bank", data["bank_name"].unique())
 history = data[data["bank_name"] == bank].sort_values("period", ascending=False)
 quarter = quarter_filter.selectbox("Quarter", history["quarter"])
+compare = compare_filter.selectbox("Compare with", COMPARISONS)
 selected = history[history["quarter"] == quarter].iloc[0]
 
 period_end = pd.Timestamp(selected["period"])
 st.subheader(f"{quarter}: figures as of {period_end.day} {period_end:%B %Y}")
-cards(selected, AMOUNTS, rupiah, per_row=5)
+cards(selected, AMOUNTS, rupiah, per_row=5, compare=compare)
 if selected["rasio_meragukan"]:
     st.warning(
         f"**The published ratios for this quarter may be wrong.** Published NPF gross is "
@@ -179,7 +189,7 @@ charts = [
 ]
 for place, chart in zip(st.columns(len(charts)), charts, strict=True):
     place.altair_chart(trend(history, *chart))
-st.caption("An empty place means that quarter is not loaded or cannot be calculated yet.")
+st.caption("An empty place means the report is missing at OJK or the figure cannot be calculated.")
 
 st.subheader("All available quarters")
 table = pd.DataFrame({"Quarter": history["quarter"]})

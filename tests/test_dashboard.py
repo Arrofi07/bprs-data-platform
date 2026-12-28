@@ -20,6 +20,9 @@ OLD = {
     "total_aset_qoq_persen": None,
     "dana_pihak_ketiga_qoq_persen": None,
     "pembiayaan_qoq_persen": None,
+    "total_aset_yoy_persen": None,
+    "dana_pihak_ketiga_yoy_persen": None,
+    "pembiayaan_yoy_persen": None,
     "kpmm_persen": "20.78",
     "npf_net_persen": "1.5",
     "npf_gross_persen": None,
@@ -36,6 +39,7 @@ NEW = OLD | {
     "total_aset_rupiah": "5.3081601239E11",
     "laba_bersih_kuartal_rupiah": "-2.849E10",
     "total_aset_qoq_persen": "8.49",
+    "total_aset_yoy_persen": "17.18",
     "npf_gross_persen": "0.31",
     "npf_gross_hitung_persen": "32.65",
     "rasio_meragukan": "true",
@@ -60,6 +64,8 @@ def test_shows_the_latest_quarter_first():
     assert page.subheader[0].value == "2024-Q4: figures as of 31 December 2024"
     assert metrics["Total assets"] == "Rp 530.8 bn"
     assert metrics["Net profit, this quarter"] == "-Rp 28.5 bn"
+    assert page.metric[0].delta == "+17.2% vs year before"
+    page.selectbox[2].select("Quarter before").run()
     assert page.metric[0].delta == "+8.5% vs quarter before"
 
 
@@ -69,7 +75,7 @@ def test_switching_quarter_changes_every_card():
     metrics = {m.label: m.value for m in page.metric}
     assert page.subheader[0].value == "2023-Q3: figures as of 30 September 2023"
     assert metrics["Total assets"] == "Rp 434.3 bn"
-    assert metrics["NPF gross, published"] == "Not published"
+    assert metrics["NPF gross, published"] == "Not available"
     assert metrics["Net profit, this quarter"] == "Not available"
     assert page.metric[0].delta == ""
 

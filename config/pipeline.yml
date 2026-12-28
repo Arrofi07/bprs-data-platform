@@ -1,3 +1,19 @@
+# First quarter to load, as year-month of its last month.
+start_period: "2020-03"
+# A quarter is expected at OJK this many days after it ends.
+publication_lag_days: 60
+# One run handles at most this many bank-quarters.
+max_units_per_run: 30
+
+# When to try a bank-quarter again (see src/bprs/planner.py).
+failed_attempts_before_slowdown: 4
+retry_after_days: 7
+no_data_weekly_attempts: 8
+slow_retry_days: 30
+recheck_quarters: 4
+
+http: {request_delay_seconds: 1.0, timeout_seconds: 60, retries: 3}
+
 # Banks the platform covers. `name` must match OJK's registered name exactly.
 banks:
   - {code: "620004", name: "PT Bank Perekonomian Rakyat Syariah Amanah Ummah"}

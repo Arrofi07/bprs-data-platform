@@ -35,33 +35,38 @@ with_previous as (
 )
 
 select
-    metrics.bank_code,
+    current_quarter.bank_code,
     banks.bank_name,
-    metrics.period,
-    cast(year(metrics.period) as varchar) || '-Q' || cast(quarter(metrics.period) as varchar) as quarter
+    current_quarter.period,
+    cast(year(current_quarter.period) as varchar) || '-Q' || cast(quarter(current_quarter.period) as varchar) as quarter
     {%- for metric in amounts %},
-    metrics.{{ metric }} as {{ metric }}_rupiah
+    current_quarter.{{ metric }} as {{ metric }}_rupiah
     {%- endfor %},
     profit.laba_bersih_kuartal as laba_bersih_kuartal_rupiah
     {%- for metric in growth %},
     case
-        when metrics.has_previous_quarter
-            then round(100 * (metrics.{{ metric }} / nullif(metrics.previous_{{ metric }}, 0) - 1), 2)
-    end as {{ metric }}_qoq_persen
+        when current_quarter.has_previous_quarter
+            then round(100 * (current_quarter.{{ metric }} / nullif(current_quarter.previous_{{ metric }}, 0) - 1), 2)
+    end as {{ metric }}_qoq_persen,
+    round(100 * (current_quarter.{{ metric }} / nullif(year_before.{{ metric }}, 0) - 1), 2)
+        as {{ metric }}_yoy_persen
     {%- endfor %}
     {%- for metric in ratios %},
-    metrics.{{ metric }} as {{ metric }}_persen
+    current_quarter.{{ metric }} as {{ metric }}_persen
     {%- endfor %},
     npf.npf_gross_hitung as npf_gross_hitung_persen,
     -- published NPF gross is more than 1 percentage point away from our own calculation
-    coalesce(abs(metrics.npf_gross - npf.npf_gross_hitung) > 1, false) as rasio_meragukan
-from with_previous as metrics
+    coalesce(abs(current_quarter.npf_gross - npf.npf_gross_hitung) > 1, false) as rasio_meragukan
+from with_previous as current_quarter
 inner join banks
-    on metrics.bank_code = banks.bank_code
-    and metrics.period = banks.period
+    on current_quarter.bank_code = banks.bank_code
+    and current_quarter.period = banks.period
+left join metrics as year_before
+    on current_quarter.bank_code = year_before.bank_code
+    and year_before.period = last_day_of_month(date_add('month', -12, current_quarter.period))
 left join {{ ref('int_quarterly_profit') }} as profit
-    on metrics.bank_code = profit.bank_code
-    and metrics.period = profit.period
+    on current_quarter.bank_code = profit.bank_code
+    and current_quarter.period = profit.period
 left join {{ ref('int_npf_gross') }} as npf
-    on metrics.bank_code = npf.bank_code
-    and metrics.period = npf.period
+    on current_quarter.bank_code = npf.bank_code
+    and current_quarter.period = npf.period

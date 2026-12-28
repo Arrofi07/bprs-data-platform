@@ -37,6 +37,7 @@ def fetch_report(
     month: int,
     report: str,
     delay_seconds: float = 1.0,
+    timeout_seconds: float = 60,
 ) -> bytes | None:
     """Return the report as .xlsx bytes, or None if OJK has no such report."""
     # Request 1: OJK renders the report and puts its ControlID in the page.
@@ -50,7 +51,7 @@ def fetch_report(
             "FinancialReportPeriodTypeCode": "R",
             "FinancialReportTypeCode": f"BPS-901-{REPORT_TYPES[report]}",
         },
-        timeout=60,
+        timeout=timeout_seconds,
     )
     page.raise_for_status()
     time.sleep(delay_seconds)
@@ -74,7 +75,7 @@ def fetch_report(
             "ContentDisposition": "OnlyHtmlInline",
             "Format": "EXCELOPENXML",
         },
-        timeout=60,
+        timeout=timeout_seconds,
     )
     export.raise_for_status()
     time.sleep(delay_seconds)
