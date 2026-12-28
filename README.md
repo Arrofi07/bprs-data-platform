@@ -1,9 +1,41 @@
 # BPRS Data Platform
 
-End-to-end data platform for the quarterly published financial reports of Indonesian
-Islamic rural banks (BPRS) from OJK: a daily Airflow pipeline that lands raw reports
-in S3, models them with dbt on Athena, tests data quality and serves a Streamlit
-dashboard. Infrastructure on AWS is managed with Terraform and deployed via GitHub
-Actions.
+Collects the quarterly financial reports that Indonesian Islamic rural banks (BPRS)
+publish through OJK, and turns them into tested tables on AWS and a dashboard.
 
-**Status:** design phase. See [docs/design.md](docs/design.md).
+```
+OJK → laptop → S3 (Excel → Parquet) → Athena + dbt → Streamlit dashboard
+```
+
+**Status:** Phase 1 of 6: one bank, end to end. The dashboard is not online yet.
+Daily runs with Airflow come later. Plan, data model and decisions:
+[docs/design.md](docs/design.md).
+
+| Folder | What it does |
+|---|---|
+| `src/bprs` | Command line tool: downloads reports and turns them into one table |
+| `dbt` | Converts units, builds the key metrics and tests them |
+| `dashboard` | Streamlit page that reads the finished table |
+| `infra/terraform` | S3, Glue and Athena |
+| `config/pipeline.yml` | List of banks |
+
+## Run it
+
+Needs [uv](https://docs.astral.sh/uv/). This part works without AWS:
+
+```
+uv run bprs fetch --bank 620004 --name "PT Bank Perekonomian Rakyat Syariah Amanah Ummah" --period 2023-09
+uv run bprs parse --bank 620004 --period 2023-09 --csv data/report.csv
+uv run pytest
+```
+
+With an AWS login (`export AWS_PROFILE=bprs`), add `--data s3://<bucket>/dev` to both
+`bprs` commands, then:
+
+```
+uv run dbt build --project-dir dbt --profiles-dir dbt
+uv run streamlit run dashboard/app.py
+```
+
+The data comes from public OJK reports, which are marked "unaudited by OJK". This is an
+independent project, not affiliated with OJK or the banks.
