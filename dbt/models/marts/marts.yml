@@ -1,0 +1,12 @@
+models:
+  - name: fct_bank_quarter_metrics
+    description: One row per bank and quarter with the key metrics. Read by the dashboard.
+    columns:
+      - name: bank_code
+        data_tests: [not_null]
+      - name: period
+        data_tests: [not_null]
+      - name: laba_bersih_rupiah
+        description: Net profit as published; probably cumulative from January (design.md §2.3)
+      - name: npf_gross_persen
+        description: Empty for older quarters, where OJK does not publish it

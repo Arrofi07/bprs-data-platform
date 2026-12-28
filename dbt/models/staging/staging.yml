@@ -1,0 +1,21 @@
+sources:
+  - name: silver
+    schema: bprs_dev_silver
+    tables:
+      - name: report_line
+        description: One row per line of an OJK report, values exactly as reported
+
+models:
+  - name: stg_report_line
+    description: Report lines with every amount in full rupiah; ratios stay in percent
+    columns:
+      - name: value
+        data_tests: [not_null]
+      - name: unit
+        data_tests:
+          - accepted_values:
+              arguments: {values: [rupiah, persen]}
+      - name: report_code
+        data_tests:
+          - accepted_values:
+              arguments: {values: [posisi_keuangan, laba_rugi, rasio]}

@@ -1,0 +1,11 @@
+seeds:
+  - name: metric_definitions
+    description: >
+      Which report lines make up each key metric. A metric is the sum of all lines whose
+      label matches label_regex; expected_lines says how many that must be.
+      Do not use backslashes in label_regex: Athena drops them. Write [(] instead of \(.
+    config:
+      column_types: {expected_lines: int, required: boolean}
+    columns:
+      - name: metric
+        data_tests: [unique, not_null]

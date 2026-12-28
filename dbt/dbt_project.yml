@@ -1,0 +1,22 @@
+name: bprs
+version: "1.0"
+profile: bprs
+model-paths: [models]
+seed-paths: [seeds]
+test-paths: [tests]
+
+flags:
+  send_anonymous_usage_stats: false
+
+# Tables must be Iceberg. The Athena workgroup decides where results go, so a normal
+# (Hive) table would land in the results bucket, which is emptied after 7 days.
+models:
+  bprs:
+    +materialized: view
+    marts:
+      +materialized: table
+      +table_type: iceberg
+
+seeds:
+  bprs:
+    +table_type: iceberg

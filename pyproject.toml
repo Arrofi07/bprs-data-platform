@@ -21,6 +21,10 @@ build-backend = "hatchling.build"
 packages = ["src/bprs"]
 
 [dependency-groups]
+dbt = [
+    "dbt-athena>=1.9",
+    "dbt-core>=1.9",
+]
 dev = ["pytest>=8", "ruff>=0.8"]
 
 [tool.ruff]
@@ -28,3 +32,6 @@ line-length = 100
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
+
+[tool.uv]
+default-groups = ["dev", "dbt"]

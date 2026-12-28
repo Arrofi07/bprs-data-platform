@@ -1,0 +1,14 @@
+bprs:
+  target: dev
+  outputs:
+    dev:
+      type: athena
+      aws_profile_name: bprs
+      region_name: eu-north-1
+      work_group: bprs_dev
+      database: awsdatacatalog
+      schema: bprs_dev_gold
+      s3_staging_dir: s3://bprs-athena-results-c04d2419ac503b1902519a619a/
+      s3_data_dir: s3://bprs-data-2751f97e2802ea608019a1e1f2/dev/gold/
+      s3_data_naming: schema_table_unique
+      threads: 2

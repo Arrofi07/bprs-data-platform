@@ -17,6 +17,11 @@ resource "aws_glue_catalog_database" "silver" {
   name = "bprs_${local.env}_silver"
 }
 
+# Tables in here are created by dbt, not by Terraform.
+resource "aws_glue_catalog_database" "gold" {
+  name = "bprs_${local.env}_gold"
+}
+
 resource "aws_glue_catalog_table" "report_line" {
   database_name = aws_glue_catalog_database.silver.name
   name          = "report_line"

@@ -1,0 +1,13 @@
+metric,report_code,section,label_regex,expected_lines,required
+total_aset,posisi_keuangan,aset,^total aset$,1,true
+total_liabilitas_ekuitas,posisi_keuangan,liabilitas_ekuitas,^total liabilitas.* ekuitas$,1,true
+dana_pihak_ketiga,posisi_keuangan,liabilitas_ekuitas,^([0-9a-z]+[.] )?(tabungan.*|deposito.*|dana investasi profit sharing|dana syirkah temporer)$,4,true
+pembiayaan,posisi_keuangan,aset,^([0-9a-z]+[.] )?(piutang (murabahah|istishna|multijasa|qardh|sewa)|mudh?arabah|musyarakah|lainnya|pembiayaan sewa|ijarah)$,9,true
+laba_bersih,laba_rugi,,laba rugi bersih$,1,true
+kpmm,rasio,,[(]kpmm[)]$,1,true
+npf_net,rasio,,[(]npf[)] neto$,1,true
+npf_gross,rasio,,[(]npf[)] gross$,1,false
+roa,rasio,,[(]roa[)]$,1,true
+bopo,rasio,,[(]bopo[)]$,1,true
+fdr,rasio,,[(]fdr[)]$,1,true
+cash_ratio,rasio,,^cash ratio$,1,true
