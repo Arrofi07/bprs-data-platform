@@ -1,6 +1,6 @@
 # BPRS Data Platform — Design
 
-Status: **Draft v2** · Last updated: 2026-12-27
+Status: **Draft v2** · Last updated: 2026-12-28
 
 An end-to-end data platform that collects quarterly published financial reports of
 Indonesian Islamic rural banks (BPRS, *Bank Perekonomian Rakyat Syariah*) from the
@@ -509,10 +509,14 @@ Scope: bank 620004, 2023-Q3, three reports (`posisi_keuangan`, `laba_rugi`, `ras
 - Streamlit page with KPI cards; ruff and pytest in GitHub Actions
 
 **Done when**
-- [ ] The dashboard has a public URL and reads from gold
-- [ ] Every KPI matches the source `.xlsx` after unit conversion
-- [ ] The dashboard clearly shows which quarter the figures belong to
-- [ ] Rerunning the pipeline creates no duplicates
+- [x] The dashboard has a public URL and reads from gold
+- [x] Every KPI matches the source `.xlsx` after unit conversion
+- [x] The dashboard clearly shows which quarter the figures belong to
+- [x] Rerunning the pipeline creates no duplicates
+
+**Result (2026-12-28):** live at https://bprs-dashboard.streamlit.app with bank 620004.
+It also shows 2024-Q4, loaded early to test the unit change. All 22 published figures were
+compared with the source `.xlsx` files.
 
 ### Phase 2: Correct data
 Scope: 3 banks, 2024-Q3 to 2025-Q2 (covers the unit change and a year boundary),
@@ -604,3 +608,5 @@ all 9 reports (8 parsed, `info_lainnya` stored raw)
 | 17 | Write state per unit | One state update at the end of the run | An interrupted run keeps its finished work, and OJK is not asked for it again |
 | 18 | Extract on a laptop, upload to S3 | Another AWS region, a proxy | OJK answers neither Stockholm nor Jakarta; its block is respected, not bypassed |
 | 19 | AWS region `eu-north-1` (Stockholm) | `ap-southeast-3` (Jakarta) | Region assigned to the account; Jakarta has no advantage once extraction is off AWS |
+| 20 | Gold tables use Iceberg | Hive tables | The Athena workgroup forces its own output location, so Hive tables would land in the results bucket, which is emptied after 7 days |
+| 21 | Show OJK's published FDR, not our own | Calculate it from deposits and financing | Our sums give a different ratio (about 77% against 71.96% for 2024-Q4), so OJK defines it differently |

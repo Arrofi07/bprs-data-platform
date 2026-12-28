@@ -7,7 +7,9 @@ publish through OJK, and turns them into tested tables on AWS and a dashboard.
 OJK → laptop → S3 (Excel → Parquet) → Athena + dbt → Streamlit dashboard
 ```
 
-**Status:** Phase 1 of 6: one bank, end to end. The dashboard is not online yet.
+**Live dashboard:** https://bprs-dashboard.streamlit.app
+
+**Status:** Phase 1 of 6 is done: one bank, end to end.
 Daily runs with Airflow come later. Plan, data model and decisions:
 [docs/design.md](docs/design.md).
 
