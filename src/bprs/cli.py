@@ -6,14 +6,15 @@ bprs parse --bank 620004 --period 2023-09
 bprs plan --data s3://<bucket>/dev                 show what is loaded and what is due
 bprs run --data s3://<bucket>/dev --limit 5        download and load what is due
 bprs transform --data s3://<bucket>/dev            build gold with dbt if something changed
+bprs reminder --data s3://<bucket>/dev             list what should be loaded, for the reminder
 
-`plan`, `run` and `transform` use the notes in DynamoDB, so they need S3. The other two use
-the local `data` folder unless --data points to S3.
+`fetch` and `parse` use the local `data` folder unless --data points to S3. The others use
+the notes in DynamoDB, so they need S3.
 """
 
 import argparse
 from collections import Counter
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 from bprs.config import load_config
@@ -22,6 +23,7 @@ from bprs.parse import CORE_REPORTS, LAYOUTS
 from bprs.periods import quarter_end
 from bprs.pipeline import OjkSource, bronze_key, run_units, silver_key, to_silver, utc_now
 from bprs.planner import due_units, eligible_periods
+from bprs.reminder import reminder_text, units_to_mention
 from bprs.silver import SilverRow, to_csv, to_parquet
 from bprs.state import STATUSES, DynamoState
 from bprs.storage import open_storage
@@ -128,6 +130,12 @@ def transform(args: argparse.Namespace) -> None:
         state.save_heartbeat(utc_now())
 
 
+def reminder(args: argparse.Namespace) -> None:
+    config = load_config()
+    states = open_state(args.data).load(list(config.banks))
+    print(reminder_text(config, units_to_mention(config, states, args.date or utc_now())))
+
+
 def main() -> None:
     shared = argparse.ArgumentParser(add_help=False)
     shared.add_argument("--bank", required=True, help="OJK bank code, e.g. 620004")
@@ -158,5 +166,11 @@ def main() -> None:
     cmd = commands.add_parser("transform", help="build gold with dbt if something changed")
     cmd.add_argument("--data", required=True, help="s3://<bucket>/<env>")
     cmd.set_defaults(run=transform)
+    cmd = commands.add_parser("reminder", help="list what should be loaded, as an issue text")
+    cmd.add_argument("--data", required=True, help="s3://<bucket>/<env>")
+    cmd.add_argument(
+        "--date", type=datetime.fromisoformat, help="pretend it is this day, e.g. 2027-03-02"
+    )
+    cmd.set_defaults(run=reminder)
     args = parser.parse_args()
     args.run(args)

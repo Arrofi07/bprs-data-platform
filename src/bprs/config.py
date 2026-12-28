@@ -26,6 +26,7 @@ class Config:
     no_data_weekly_attempts: int
     slow_retry_days: int
     recheck_quarters: int
+    reminder_after_days: int
     http: Http
     banks: dict[str, str]  # code -> name
 

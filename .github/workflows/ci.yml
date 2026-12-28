@@ -8,6 +8,9 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      reminder_date:
+        description: "To try out the reminder: pretend it is this day, e.g. 2027-03-02"
   schedule:
     - cron: "17 1 * * *" # every day at 01:17 UTC, 08:17 in Jakarta
 
@@ -49,3 +52,45 @@ jobs:
           aws-region: eu-north-1
           mask-aws-account-id: true
       - run: uv run bprs transform --data s3://bprs-data-2751f97e2802ea608019a1e1f2/dev
+
+  # Opens, updates or closes the issue "Reports are due". Independent of the other jobs.
+  remind:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      issues: write
+    concurrency: reminder
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: eu-north-1
+          mask-aws-account-id: true
+      - env:
+          DATE: ${{ inputs.reminder_date }}
+        shell: bash # with this, the step fails if bprs fails, instead of seeing an empty list
+        run: >
+          uv run --locked --no-default-groups bprs reminder
+          --data s3://bprs-data-2751f97e2802ea608019a1e1f2/dev ${DATE:+"--date=$DATE"} | tee issue.md
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          number=$(gh issue list --label reports-due --state open --limit 1 --json number --jq '.[0].number // empty')
+          if ! grep -q '[^[:space:]]' issue.md; then
+            if [ -z "$number" ]; then echo "Nothing is due"; exit 0; fi
+            gh issue close "$number" --comment "Everything is loaded."
+          elif [ -n "$number" ]; then
+            gh issue edit "$number" --body-file issue.md
+          else
+            gh label create reports-due --description "Opened and closed by the daily job" --color 1f77b4 --force
+            # Assigned to the owner, because GitHub then sends a notification.
+            gh issue create --title "Reports are due" --body-file issue.md --label reports-due --assignee "$OWNER"
+          fi
