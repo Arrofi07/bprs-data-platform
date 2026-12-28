@@ -1,0 +1,6 @@
+# Only these files may enter the image: no data, no Terraform state, no secrets.
+*
+!pyproject.toml
+!uv.lock
+!src
+**/__pycache__

@@ -41,5 +41,12 @@ uv run dbt build --project-dir dbt --profiles-dir dbt
 uv run streamlit run dashboard/app.py
 ```
 
+Airflow is being added (Phase 4). It runs in Docker and has no workflows yet:
+
+```
+docker compose up -d --build     # then open http://localhost:8080
+docker compose down
+```
+
 The data comes from public OJK reports, which are marked "unaudited by OJK". This is an
 independent project, not affiliated with OJK or the banks.

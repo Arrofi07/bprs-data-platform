@@ -1,0 +1,87 @@
+# Airflow on the laptop (design.md, Phase 4).
+#
+#   docker compose up -d --build    start, then open http://localhost:8080
+#   docker compose down             stop; the run history is kept
+
+x-airflow: &airflow
+  image: bprs-airflow
+  environment:
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__CORE__PARALLELISM: 2 # tasks at the same time; keeps memory use low
+    AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://api-server:8080/execution/
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@postgres/airflow
+    # No login page: only this laptop can open the web page (see "ports" below).
+    AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS: "True"
+    # Keys the programs share. `init` makes them up on the first start.
+    AIRFLOW__CORE__FERNET_KEY_CMD: cat /opt/airflow/secrets/fernet_key
+    AIRFLOW__API_AUTH__JWT_SECRET_CMD: cat /opt/airflow/secrets/jwt_secret
+    AIRFLOW__API__SECRET_KEY_CMD: cat /opt/airflow/secrets/api_secret_key
+    AIRFLOW__API__WORKERS: 1
+  volumes:
+    - ./airflow/dags:/opt/airflow/dags:ro
+    - logs:/opt/airflow/logs
+    - secrets:/opt/airflow/secrets
+
+services:
+  # Airflow's own database: which run did what, and when. Our bank data is not in here.
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow # only reachable from the containers in this file
+      POSTGRES_DB: airflow
+    volumes:
+      - postgres:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "airflow", "-h", "127.0.0.1"]
+      interval: 2s
+      retries: 30
+
+  # Runs once at every start: creates the keys and prepares the database, then ends.
+  init:
+    <<: *airflow
+    build: .
+    entrypoint: ["bash", "-euc"]
+    command:
+      - |
+        cd /opt/airflow/secrets
+        umask 077
+        new_key() { [ -s "$$1" ] || python -c "import base64, os; print(base64.urlsafe_b64encode(os.urandom($$2)).decode(), end='')" > "$$1"; }
+        new_key fernet_key 32 # this one must have exactly 32 bytes
+        new_key jwt_secret 64
+        new_key api_secret_key 64
+        airflow db migrate
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  # The web page. The other programs also report to it.
+  api-server:
+    <<: *airflow
+    command: api-server
+    ports:
+      - "127.0.0.1:8080:8080" # only from this laptop, not from the network
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:8080/api/v2/monitor/health"]
+      interval: 5s
+      retries: 30
+    depends_on: &ready
+      init: {condition: service_completed_successfully}
+
+  # Starts the tasks in the right order, and runs them (LocalExecutor).
+  scheduler:
+    <<: *airflow
+    command: scheduler
+    depends_on:
+      <<: *ready
+      api-server: {condition: service_healthy}
+
+  # Reads the workflow files in airflow/dags.
+  dag-processor:
+    <<: *airflow
+    command: dag-processor
+    depends_on: *ready
+
+volumes:
+  postgres:
+  logs:
+  secrets:

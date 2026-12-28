@@ -145,10 +145,14 @@ EventBridge Scheduler ─►  boot: check out released version, start Docker Com
 ```
 
 **Extraction runs on a laptop, not on AWS** (decision 18), because OJK does not answer
-AWS addresses. The laptop plans, downloads and uploads to bronze; everything after bronze
-runs on AWS. The diagram above and the DAG in §4.3 still show extraction on EC2: how the
-two halves are scheduled and hand over is designed before Phase 4. Phases 1–3 run from the
-laptop CLI and are not affected.
+AWS addresses. The diagram above still shows it on EC2; it is redrawn in Phase 5. The work
+is split into two halves that meet in S3 and DynamoDB (§4.3):
+
+```
+LAPTOP: bprs_extract                          LAPTOP in Phase 4, AWS from Phase 5: bprs_transform
+  plan → download → parse → silver  ── S3 ──►  is silver newer than gold? → dbt build → gold
+                       └─ silver_changed_at ── DynamoDB ──► ┘
+```
 
 A **unit** is one (bank, quarter). It is the unit of work everywhere in the pipeline.
 
@@ -222,43 +226,47 @@ Consequences:
 - A quarter that OJK publishes late is never dropped, and never blocks the queue.
 - Corrections that a bank publishes later are picked up for the latest 4 quarters.
 
-### 4.3 Airflow DAG `bprs_daily`
+### 4.3 Airflow DAGs (Phase 4 plan, not built yet)
+
+Two DAGs, because the two halves will run in different places. They never pass files or
+messages to each other: `bprs_extract` leaves its result in S3 and DynamoDB, and
+`bprs_transform` looks there. Either side can be off without losing work.
+
+**`bprs_extract`** (needs a connection that OJK answers)
 
 | Task | What it does |
 |---|---|
-| `sync_banks` | Read `config/pipeline.yml` and register the bank list |
-| `plan_batch` | Run the planner; return a list of `{bank, period}` units (may be empty) |
-| `process_unit` (task group, mapped per unit) | The three steps below, run separately for each unit |
-| ├ `extract` | Fetch the 9 reports and write raw `.xlsx` files to bronze; a recheck with no changes writes nothing |
-| ├ `to_parquet` | Parse bronze files and write one silver Parquet file (overwrite) |
-| └ `record_unit` | Write this unit's status, attempts and row counts to DynamoDB; if silver changed, also update `silver_changed_at` (§5.3) |
-| `dbt_build` | Run dbt models and tests on Athena; skipped if gold is already up to date with silver |
-| `write_heartbeat` | Write the run heartbeat to DynamoDB |
-| `watcher` | Fail if any earlier task failed, so the run is marked as failed |
-| `stop_instance` | Stop the EC2 instance |
+| `plan` | Run the planner; return a list of `{bank, period, reason}` units (may be empty) |
+| `load_unit` (one per unit, one at a time) | Download, parse, write silver and save the state: `process_unit`, as `bprs run` does. Fails if the unit failed |
+| `start_transform` | Start `bprs_transform`, also after failures or an empty plan (Phase 4 only) |
+| `watcher` | Fail if any task above failed, so that the run is marked as failed |
 
-**Behaviour when a run does not go normally.** Airflow passes skips and failures
-downstream by default, and judges a run by its final tasks only, so this is set
-explicitly:
-- `record_unit` uses the trigger rule `all_done`: it runs even if its unit failed, and
-  records that unit as `failed`. If the instance dies first, the unit's state is
-  unchanged, so it is still due on the next run.
-- `dbt_build` uses `all_done`, so one failing bank does not block the others. It decides
-  whether to run by comparing `silver_changed_at` with `dbt_built_at`, not by looking at
-  the current run. `dbt_built_at` is only updated after a successful build, so a failed
-  build is retried on the next run even if no unit is due.
-- `write_heartbeat` uses `all_done`: it also runs when units failed or the plan was empty.
-- `watcher` is directly downstream of every task above and uses `one_failed`: it fails
-  if any of them failed and is skipped otherwise. Without it, a successful later task
-  would hide a failed unit.
-- `stop_instance` is a teardown task after `watcher`: it runs after failures and skips,
-  and does not affect the run's result. It stops the instance after a short delay, so
-  Airflow can save the final run state first.
-- Every task except `watcher` has a failure callback that sends a Telegram alert
-  (`watcher` would only repeat it).
+**`bprs_transform`** (needs only AWS)
 
-Settings: `catchup=False`, `max_active_runs=1`, limited per-task concurrency
-(polite to OJK), retries with backoff.
+| Task | What it does |
+|---|---|
+| `check_silver` | Compare silver with the last successful build; skip `dbt_build` if gold is up to date |
+| `dbt_build` | Run dbt models and tests on Athena; after success, record which silver it was built from |
+| `write_heartbeat` | Write the run heartbeat to DynamoDB, also after failures and skips |
+| `watcher` | Fail if any task above failed |
+
+Rules:
+- **Download and parse stay one task.** A new file must be parsed before it may replace an
+  old one, and the state is saved together with the result. If a run is killed, the state of
+  the unit in progress is unchanged, so only that unit is repeated, and it reuses the files
+  it already downloaded.
+- **OJK is asked by one task at a time**, and Airflow does not retry `load_unit`: the
+  downloader already tries each report 3 times, and the planner retries on the next run.
+- **If 3 units in a row fail, the rest fail at once** without contacting OJK, as in
+  `bprs run`. Their state is not touched, so they stay due.
+- **`dbt_build` depends on the data, not on the run.** A failed build is repeated on the
+  next run even if no unit was due.
+- **`watcher`** is directly downstream of every other task and uses `one_failed`. Without it,
+  a later task that succeeds would hide a failed one.
+- `max_active_runs=1` and `catchup=False` for both DAGs. `bprs run` must not be started by
+  hand while `bprs_extract` is running.
+
+Phase 5 adds the daily schedule, Telegram alerts and the task that stops the instance.
 
 ### 4.4 Configuration (`config/pipeline.yml`)
 ```yaml
@@ -337,11 +345,10 @@ renumbers lines, and stops repeated labels from colliding.
 
 Two extra items use `bank_code = "_pipeline"`; the planner ignores them:
 - `period = "last_run"`: the run heartbeat for the health check.
-- `period = "dbt"`: `silver_changed_at` and `dbt_built_at`. dbt is due when
-  `silver_changed_at` is later than `dbt_built_at`, or when it has never been built.
-  `silver_changed_at` is written in the same transaction as the unit's state, and
-  `dbt_built_at` is set to the *start* time of the successful build, so a change made
-  during a build is not missed.
+- `period = "dbt"`: `silver_changed_at` and, from Phase 4, `built_from`: the value of
+  `silver_changed_at` that was read just before the last successful build. dbt is due when
+  the two differ. Comparing with the time of the build instead could miss a unit that was
+  being saved while the build started.
 
 Status rules:
 - `loaded`: all core reports were parsed with rows, and every other report returned a
@@ -563,16 +570,43 @@ profit and published ratios were compared with the source `.xlsx` files: 675 fig
 differences.
 
 ### Phase 4: Airflow (local Docker)
-- DAG that only calls functions from the `bprs` package
+Scope: the two DAGs of §4.3 in Docker Compose on the laptop, against AWS dev, started by
+hand. Docker uses the laptop's internet connection, so OJK answers.
+
+**Steps**, each shown working before the next one starts:
+1. **Check the unknowns** with a small container: does OJK answer, does the AWS login keep
+   working after its keys are renewed (every 15 minutes), is there enough memory?
+   *Done 2026-12-28: yes to all. An empty Airflow uses about 0.9 GB of Docker's 3.8 GB.*
+2. **Start an empty Airflow 3.4** and open its web page. Postgres, API server, scheduler
+   and DAG processor; no example DAGs, page only reachable from the laptop.
+   *Done 2026-12-28: `docker compose up -d --build`, about 0.7 GB in total when idle.*
+3. **`bprs_transform`**, the shorter one, including `built_from` in the state table.
+4. **`bprs_extract`**, including the stop after 3 failures.
+5. **Break it on purpose** and check every "Done when" item in a separate `test`
+   environment (own DynamoDB table and S3 folder). It uses copies of files we already have,
+   so OJK gets no extra requests. Deleted afterwards.
+
+**How it fits together**
+- One image: slim Airflow with the `bprs` package, and dbt in its own virtual environment,
+  because both need many packages whose versions could conflict. dbt uses Python 3.12 there,
+  because one of its packages (`mmh3`) is not ready-made for 3.13.
+- The AWS login folder (`~/.aws`) is shared with the containers, so no access key is created.
+  The containers can then do everything the login can; Phase 5 uses a limited role instead.
+  `aws login` has to be repeated when the login ends, so Phase 4 has no daily schedule.
+- The laptop has 8 GB of memory and Airflow recommends 4 GB for Docker. Unneeded parts are
+  left out, and Airflow is stopped when it is not used. `bprs run` and `dbt build` keep
+  working without it.
 
 **Done when**
-- [ ] The DAG runs end to end against AWS dev
+- [ ] The DAGs run end to end against AWS dev
 - [ ] Success, failure and nothing-due runs all reach the final task
 - [ ] A failed task, including a single failed unit, still marks the whole run as failed
 - [ ] After a failed dbt build, the next run builds again even if no unit is due
 - [ ] A run killed midway repeats only the units that were in progress
 
 ### Phase 5: Production
+- Decide first: is EC2 worth it if it only runs `bprs_transform`, a few minutes per run?
+  And how does the laptop get AWS access without a daily login?
 - EC2, daily schedule, backup stop, Telegram alerts, health-check Lambda
 - Deployment via GitHub OIDC that works while the instance is off
 - Copy bronze and state to prod; switch the dashboard to prod
@@ -634,3 +668,5 @@ differences.
 | 21 | Show OJK's published FDR, not our own | Calculate it from deposits and financing | Our sums give a different ratio (about 77% against 71.96% for 2024-Q4), so OJK defines it differently |
 | 22 | Show doubtful ratios as published, with a warning | Correct them silently, hide them | The source stays visible. A quarter is marked when published NPF gross is more than 1 percentage point away from our own calculation; errors in other ratios are not detected |
 | 23 | Leave our NPF gross empty when the asset quality report covers less than 90% of financing | Calculate it anyway | An incomplete report gives a wrong figure (11% instead of 45%) and a false warning. Complete reports cover 93–100% |
+| 24 | Two DAGs that meet in S3 and DynamoDB (proposed) | One DAG; laptop hands over raw files and AWS parses them | Each half can run where it must, and either can be off. Parsing takes seconds and must succeed before a file is replaced, so moving it to AWS adds a step without a benefit |
+| 25 | Planner retries failed units, not Airflow (proposed) | Airflow task retries | Two retry systems would multiply the requests to OJK |
