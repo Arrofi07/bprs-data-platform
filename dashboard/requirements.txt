@@ -1,0 +1,4 @@
+# Packages for Streamlit Community Cloud. Same versions as uv.lock.
+boto3==1.45.8
+pandas==3.1.2
+streamlit==1.69.0

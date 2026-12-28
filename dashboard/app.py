@@ -11,7 +11,7 @@ import pandas as pd
 import streamlit as st
 
 REGION = "eu-north-1"
-WORKGROUP = "bprs_dev"
+WORKGROUP = "bprs_dev_dashboard"
 QUERY = "SELECT * FROM bprs_dev_gold.fct_bank_quarter_metrics ORDER BY bank_name, period"
 QUERY_TIMEOUT_SECONDS = 60
 
