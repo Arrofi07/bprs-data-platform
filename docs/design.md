@@ -219,7 +219,7 @@ Consequences:
 - A quarter that OJK publishes late is never dropped, and never blocks the queue.
 - Corrections that a bank publishes later are picked up for the latest 4 quarters.
 
-### 4.3 Airflow DAGs (Phase 4)
+### 4.3 Airflow DAGs and the daily job
 
 Two DAGs, because the two halves will run in different places. They never pass files or
 messages to each other: `bprs_extract` leaves its result in S3 and DynamoDB, and
@@ -231,15 +231,13 @@ messages to each other: `bprs_extract` leaves its result in S3 and DynamoDB, and
 |---|---|
 | `plan` | Run the planner; return a list of `{bank, period, reason}` units (may be empty) |
 | `load_unit` (one per unit, one at a time) | Download, parse, write silver and save the state: `process_unit`, as `bprs run` does. Fails if the unit failed |
-| `start_transform` | Start `bprs_transform`, also after failures or an empty plan (Phase 4 only) |
 | `watcher` | Fail if any task above failed, so that the run is marked as failed |
 
-**`bprs_transform`** (needs only AWS)
+**`bprs_transform`** (needs only AWS; does the same as the daily job on GitHub)
 
 | Task | What it does |
 |---|---|
-| `check_silver` | Compare silver with the last successful build; skip `dbt_build` if gold is up to date |
-| `dbt_build` | Run dbt models and tests on Athena; after success, record which silver it was built from |
+| `dbt_build` | If silver or the dbt project has changed since the last successful build: run dbt models and tests in the test database, then in the live one, then record what was built |
 | `write_heartbeat` | Write the run heartbeat to DynamoDB, also after failures and skips |
 | `watcher` | Fail if any task above failed |
 
@@ -254,15 +252,16 @@ Rules:
   `bprs run`. Their state is not touched, so they stay due.
 - **`dbt_build` depends on the data, not on the run.** A failed build is repeated on the
   next run even if no unit was due. A `dbt build` started by hand does not update
-  `built_from`, so Airflow then builds once more, which is harmless.
+  `built_from`, so the daily job then builds once more, which is harmless.
 - **`watcher`** is directly downstream of every other task and uses `one_failed`. Without it,
   a later task that succeeds would hide a failed one.
 - `max_active_runs=1` and `catchup=False` for both DAGs. `bprs run` must not be started by
   hand while `bprs_extract` is running.
 
-From Phase 5, GitHub Actions does the work of `bprs_transform`, and `bprs_extract` no longer
-starts it, so that only one place builds gold. The DAG stays: it can be started by hand, and
-it is what a server would run if we add one later (decision 26).
+**The daily job on GitHub** (`.github/workflows/ci.yml`) runs `bprs transform` every day and
+after every push to `main`. `bprs_extract` does not start dbt, so that only one place builds
+gold. The DAG `bprs_transform` stays: it can be started by hand, and it is what a server
+would run if we add one later (decision 26). All three use `bprs.transform.build_gold`.
 
 ### 4.4 Configuration (`config/pipeline.yml`)
 ```yaml
@@ -341,7 +340,8 @@ renumbers lines, and stops repeated labels from colliding.
 
 Two extra items use `bank_code = "_pipeline"`; the planner ignores them:
 - `period = "last_run"`: the run heartbeat for the health check.
-- `period = "dbt"`: `silver_changed_at` and, from Phase 4, `built_from`: the value of
+- `period = "dbt"`: `silver_changed_at`, `built_with` (a hash of the files in `dbt/`; dbt is
+  also due when it differs) and `built_from`: the value of
   `silver_changed_at` that was read just before the last successful build. dbt is due when
   the two differ. Comparing with the time of the build instead could miss a unit that was
   being saved while the build started.
@@ -624,9 +624,10 @@ reports are due, and an alarm on AWS watches GitHub. No server.
    sides: it can read silver, and it cannot write there.
    *Done 2026-12-28: the job `AWS access` can be run again at any time to check this.*
 3. **Daily build**: if silver or `dbt/` has changed, build and test in `bprs_test_gold`, then
-   build `bprs_dev_gold`. `built_from` also records the version of the `dbt/` folder.
+   build `bprs_dev_gold`. `built_with` records the version of the `dbt/` folder.
    `bprs_extract` stops starting `bprs_transform`. A retry that finds nothing new should no
-   longer count as a change of silver; today it causes an unnecessary build.
+   longer count as a change of silver.
+   *Done 2026-12-28: runs daily at 01:17 UTC. A build of both databases takes 2 minutes.*
 4. **Reminder**: a GitHub issue when a new quarter is due, or when a retry or recheck has
    been waiting for 7 days. One issue at a time; it closes by itself.
 5. **Alarm**: the job sends a heartbeat to CloudWatch; 3 days without one sends an email.

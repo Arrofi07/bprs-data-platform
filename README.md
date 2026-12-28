@@ -10,7 +10,7 @@ OJK → laptop → S3 (Excel → Parquet) → Athena + dbt → Streamlit dashboa
 **Live dashboard:** https://bprs-dashboard.streamlit.app
 
 **Status:** Phase 4 of 6 is done: three banks with their full history since 2020, loaded with
-Airflow. A daily job on GitHub comes next. Plan, data model and decisions:
+Airflow. A daily job on GitHub builds and tests the tables. Plan, data model and decisions:
 [docs/design.md](docs/design.md).
 
 | Folder | What it does |
@@ -33,18 +33,19 @@ uv run pytest
 ```
 
 With an AWS login (`export AWS_PROFILE=bprs`), `bprs run` finds and loads every quarter that
-is missing, and remembers the result in DynamoDB. Then dbt builds the tables:
+is missing, and remembers the result in DynamoDB. `bprs transform` then builds the tables with
+dbt: first in a test database, and only if all tests pass, the live ones:
 
 ```
 uv run bprs plan --data s3://<bucket>/dev
 uv run bprs run --data s3://<bucket>/dev
-uv run dbt build --project-dir dbt --profiles-dir dbt
+uv run bprs transform --data s3://<bucket>/dev
 uv run streamlit run dashboard/app.py
 ```
 
-Or use Airflow, which does the same in Docker with your `aws login`. It has two
-workflows, started by hand: `bprs_extract` loads what is missing (like `bprs run`), then
-starts `bprs_transform`, which runs dbt if there is new data:
+GitHub Actions runs `bprs transform` every day, so only the loading is started by hand. Airflow
+can do that too, in Docker and with your `aws login`: its workflow `bprs_extract` does the same
+as `bprs run`, with one task per bank and quarter:
 
 ```
 docker compose up -d --build     # then open http://localhost:8080

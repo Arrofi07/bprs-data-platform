@@ -64,8 +64,11 @@ data "aws_iam_policy_document" "github" {
   }
 
   statement {
-    sid     = "ChangeGoldTables"
-    actions = ["glue:CreateTable", "glue:UpdateTable", "glue:DeleteTable"]
+    sid = "ChangeGoldTables"
+    actions = [
+      "glue:CreateTable", "glue:UpdateTable", "glue:DeleteTable",
+      "glue:GetTableVersions", "glue:DeleteTableVersion", # dbt clears old view versions
+    ]
     resources = concat(["${local.glue_arn}:catalog"], flatten([
       for database in [aws_glue_catalog_database.gold.name, aws_glue_catalog_database.gold_test.name] :
       ["${local.glue_arn}:database/${database}", "${local.glue_arn}:table/${database}/*"]
