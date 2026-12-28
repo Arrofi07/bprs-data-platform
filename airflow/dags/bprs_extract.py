@@ -2,12 +2,13 @@
 
 Does the same as `bprs run`, with one task per bank-quarter. Do not run both at the same
 time. It has to run where OJK answers, which is not on AWS.
+
+The daily job on GitHub then brings the new data to the dashboard.
 """
 
 import os
 from datetime import date
 
-from airflow.providers.standard.operators.trigger_dagrun import TriggerDagRunOperator
 from airflow.sdk import dag, get_current_context, task
 from airflow.sdk.exceptions import AirflowSkipException
 
@@ -76,11 +77,6 @@ def bprs_extract():
         if error:
             raise error
 
-    # Also after failures: what was loaded before them should reach the dashboard.
-    start_transform = TriggerDagRunOperator(
-        task_id="start_transform", trigger_dag_id="bprs_transform", trigger_rule="all_done"
-    )
-
     # Marks the run as failed if any task failed, see bprs_transform.
     @task(trigger_rule="one_failed")
     def watcher() -> None:
@@ -88,8 +84,7 @@ def bprs_extract():
 
     units = plan()
     loaded = load_unit.expand(unit=units)
-    loaded >> start_transform
-    [units, loaded, start_transform] >> watcher()
+    [units, loaded] >> watcher()
 
 
 bprs_extract()

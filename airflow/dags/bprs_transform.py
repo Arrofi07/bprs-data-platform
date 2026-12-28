@@ -1,21 +1,22 @@
-"""Builds gold with dbt when silver has changed (design.md §4.3).
+"""Builds gold with dbt when silver or the dbt project has changed (design.md §4.3).
 
-It looks only at the note in DynamoDB, not at how silver was loaded. A failed build is
-therefore repeated on the next run, even if nothing new was loaded.
+GitHub Actions does this every day with `bprs transform`, which uses the same code. Start
+this workflow only by hand, and not while the GitHub job is running.
 """
 
 import os
+from pathlib import Path
 
-from airflow.providers.standard.hooks.subprocess import SubprocessHook
 from airflow.sdk import dag, task
 
 from bprs.pipeline import utc_now
 from bprs.state import DynamoState
+from bprs.transform import build_gold
 
-ENV = os.environ.get("BPRS_ENV", "dev")  # also the name of the dbt target
+ENV = os.environ.get("BPRS_ENV", "dev")
 STATE_TABLE = f"bprs_{ENV}_ingestion_state"
 DBT = "/opt/airflow/dbt-env/bin/dbt"
-DBT_PROJECT = "/opt/airflow/dbt"
+DBT_PROJECT = Path("/opt/airflow/dbt")
 
 
 @dag(
@@ -27,22 +28,9 @@ DBT_PROJECT = "/opt/airflow/dbt"
     doc_md=__doc__,
 )
 def bprs_transform():
-    # An empty answer skips dbt_build, but not the tasks after it.
-    @task.short_circuit(ignore_downstream_trigger_rules=False)
-    def check_silver() -> str | None:
-        version = DynamoState(STATE_TABLE).silver_to_build()
-        print(f"Silver to build: {version}" if version else "Gold is up to date")
-        return version
-
     @task
-    def dbt_build(version: str) -> None:
-        command = [DBT, "build", "--target", ENV, "--threads", "4", "--no-use-colors"]
-        result = SubprocessHook().run_command(
-            [*command, "--project-dir", DBT_PROJECT, "--profiles-dir", DBT_PROJECT]
-        )
-        if result.exit_code != 0:
-            raise RuntimeError("dbt build failed, see the lines above")
-        DynamoState(STATE_TABLE).save_built_from(version)
+    def dbt_build() -> None:
+        build_gold(DynamoState(STATE_TABLE), ENV, DBT_PROJECT, DBT)
 
     @task(trigger_rule="all_done")
     def write_heartbeat() -> None:
@@ -54,11 +42,9 @@ def bprs_transform():
     def watcher() -> None:
         raise RuntimeError("A task above failed")
 
-    version = check_silver()
-    build = dbt_build(version)
-    heartbeat = write_heartbeat()
-    version >> build >> heartbeat
-    [version, build, heartbeat] >> watcher()
+    build, heartbeat = dbt_build(), write_heartbeat()
+    build >> heartbeat
+    [build, heartbeat] >> watcher()
 
 
 bprs_transform()

@@ -622,6 +622,7 @@ reports are due, and an alarm on AWS watches GitHub. No server.
    *Done 2026-12-28: `terraform/dev.tfstate` in the data bucket, with old versions kept.*
 2. **Give GitHub access to AWS** through OIDC, with the limited role of §7.2. Prove both
    sides: it can read silver, and it cannot write there.
+   *Done 2026-12-28: the job `AWS access` can be run again at any time to check this.*
 3. **Daily build**: if silver or `dbt/` has changed, build and test in `bprs_test_gold`, then
    build `bprs_dev_gold`. `built_from` also records the version of the `dbt/` folder.
    `bprs_extract` stops starting `bprs_transform`. A retry that finds nothing new should no

@@ -5,9 +5,10 @@ bprs parse --bank 620004 --period 2023-09
 
 bprs plan --data s3://<bucket>/dev                 show what is loaded and what is due
 bprs run --data s3://<bucket>/dev --limit 5        download and load what is due
+bprs transform --data s3://<bucket>/dev            build gold with dbt if something changed
 
-`plan` and `run` keep track of every bank-quarter in DynamoDB, so they need S3. The other
-two use the local `data` folder unless --data points to S3.
+`plan`, `run` and `transform` use the notes in DynamoDB, so they need S3. The other two use
+the local `data` folder unless --data points to S3.
 """
 
 import argparse
@@ -24,6 +25,7 @@ from bprs.planner import due_units, eligible_periods
 from bprs.silver import SilverRow, to_csv, to_parquet
 from bprs.state import STATUSES, DynamoState
 from bprs.storage import open_storage
+from bprs.transform import build_gold
 
 
 def period_argument(text: str) -> date:
@@ -116,6 +118,16 @@ def run(args: argparse.Namespace) -> None:
         raise SystemExit(1)
 
 
+def transform(args: argparse.Namespace) -> None:
+    state = open_state(args.data)
+    try:
+        build_gold(state, args.data.rstrip("/").rsplit("/", 1)[1], Path("dbt"))
+    except RuntimeError as error:
+        raise SystemExit(str(error)) from None
+    finally:
+        state.save_heartbeat(utc_now())
+
+
 def main() -> None:
     shared = argparse.ArgumentParser(add_help=False)
     shared.add_argument("--bank", required=True, help="OJK bank code, e.g. 620004")
@@ -143,5 +155,8 @@ def main() -> None:
         if name == "run":
             cmd.add_argument("--limit", type=int, help="at most this many bank-quarters")
         cmd.set_defaults(run=action)
+    cmd = commands.add_parser("transform", help="build gold with dbt if something changed")
+    cmd.add_argument("--data", required=True, help="s3://<bucket>/<env>")
+    cmd.set_defaults(run=transform)
     args = parser.parse_args()
     args.run(args)

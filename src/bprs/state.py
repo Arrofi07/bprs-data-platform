@@ -80,18 +80,19 @@ class DynamoState:
             )
         self.table.meta.client.transact_write_items(TransactItems=writes)
 
-    def silver_to_build(self) -> str | None:
-        """The version of silver that dbt has not built yet, or None if gold is up to date."""
+    def silver_to_build(self, dbt_version: str) -> str | None:
+        """The version of silver to build, or None if gold is up to date."""
         item = self.table.get_item(Key=DBT_KEY, ConsistentRead=True).get("Item", {})
-        version = item.get("silver_changed_at")
-        return version if version != item.get("built_from") else None
+        silver = item.get("silver_changed_at")
+        built = (item.get("built_from"), item.get("built_with"))
+        return silver if built != (silver, dbt_version) else None
 
-    def save_built_from(self, version: str) -> None:
-        """Call this only after a successful dbt build, with the version read before it."""
+    def save_built(self, silver_version: str, dbt_version: str) -> None:
+        """Call this only after a successful build, with the versions read before it."""
         self.table.update_item(
             Key=DBT_KEY,
-            UpdateExpression="SET built_from = :version",
-            ExpressionAttributeValues={":version": version},
+            UpdateExpression="SET built_from = :silver, built_with = :dbt",
+            ExpressionAttributeValues={":silver": silver_version, ":dbt": dbt_version},
         )
 
     def save_heartbeat(self, now: datetime) -> None:

@@ -1,10 +1,12 @@
-# Runs on every push to main and every pull request. Needs no AWS access.
-name: CI
+# Checks run on every push to main and every pull request, without AWS access.
+# On main, gold is then built, but only if silver or the dbt project has changed.
+name: Checks and build
 
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -22,3 +24,25 @@ jobs:
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run pytest
+
+  build:
+    needs: test
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write # to get AWS access without a stored key, see infra/terraform/github.tf
+    concurrency: gold # never two builds at the same time
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: eu-north-1
+          mask-aws-account-id: true
+      - run: uv run bprs transform --data s3://bprs-data-2751f97e2802ea608019a1e1f2/dev

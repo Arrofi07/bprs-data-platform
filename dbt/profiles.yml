@@ -1,9 +1,9 @@
+# The AWS login comes from the environment: AWS_PROFILE=bprs on the laptop, OIDC on GitHub.
 bprs:
   target: dev
   outputs:
     dev:
       type: athena
-      aws_profile_name: bprs
       region_name: eu-north-1
       work_group: bprs_dev
       database: awsdatacatalog
@@ -15,7 +15,6 @@ bprs:
     # For trying out changes without touching what the live dashboard reads.
     test:
       type: athena
-      aws_profile_name: bprs
       region_name: eu-north-1
       work_group: bprs_dev
       database: awsdatacatalog

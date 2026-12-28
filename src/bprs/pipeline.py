@@ -129,6 +129,9 @@ def process_unit(
     if not contents:
         return _next_state(previous, "no_data", now, reason="OJK returned no report"), False
 
+    if not recheck and previous and hashes == previous.hashes:  # a retry found nothing new
+        return replace(previous, attempts=previous.attempts + 1, last_attempt_at=now), False
+
     # Parse everything before writing, so that a bad file replaces nothing.
     rows, empty = [], []
     for report in LAYOUTS:

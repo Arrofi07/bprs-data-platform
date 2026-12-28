@@ -74,6 +74,16 @@ def test_interrupted_unit_keeps_its_downloads(world):
     assert "posisi_keuangan" not in second.calls and "kualitas_aset" in second.calls
 
 
+def test_retry_that_finds_nothing_new_writes_nothing(world):
+    run(world, FakeOjk(missing=["rasio"]))
+    world[0].write(silver_key(*KEY), b"untouched")
+    assert run(world, FakeOjk(missing=["rasio"]), "retry")
+    assert world[1][KEY].status == "partial" and world[1][KEY].attempts == 2
+    assert not world[1].silver_changed and world[0].read(silver_key(*KEY)) == b"untouched"
+    assert run(world, FakeOjk(), "retry")  # now the report is there
+    assert world[1][KEY].status == "loaded" and world[1].silver_changed
+
+
 def test_recheck_without_changes_writes_nothing(world):
     run(world, FakeOjk())
     world[0].write(silver_key(*KEY), b"untouched")
