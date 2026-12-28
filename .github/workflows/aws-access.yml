@@ -1,0 +1,51 @@
+# Shows what GitHub may and may not do in AWS. Started by hand: Actions -> AWS access -> Run.
+name: AWS access
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+  id-token: write # lets the job ask GitHub for the signed note that AWS checks
+
+env:
+  BUCKET: bprs-data-2751f97e2802ea608019a1e1f2
+  TABLE: bprs_dev_ingestion_state
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: eu-north-1
+          mask-aws-account-id: true
+      - name: These must work
+        run: |
+          ok() { local what=$1; shift; "$@" > /dev/null && echo "works: $what"; }
+          ok "list silver files" aws s3 ls "s3://$BUCKET/dev/silver/report_line/"
+          ok "read a silver file" aws s3 cp --only-show-errors "s3://$BUCKET/dev/silver/report_line/period=2023-09-30/bank=620004/data.parquet" /tmp/x
+          ok "read the state" aws dynamodb get-item --table-name "$TABLE" --key '{"bank_code":{"S":"_pipeline"},"period":{"S":"dbt"}}'
+          id=$(aws athena start-query-execution --work-group bprs_dev --query-string "select count(*) from bprs_dev_silver.report_line where period = date '2023-09-30'" --query QueryExecutionId --output text)
+          for _ in $(seq 30); do
+            state=$(aws athena get-query-execution --query-execution-id "$id" --query QueryExecution.Status.State --output text)
+            case $state in SUCCEEDED) break ;; FAILED | CANCELLED) echo "query: $state"; exit 1 ;; esac
+            sleep 1
+          done
+          echo "works: query silver, $(aws athena get-query-results --query-execution-id "$id" --query 'ResultSet.Rows[1].Data[0].VarCharValue' --output text) rows"
+      - name: AWS must refuse these
+        run: |
+          echo test > /tmp/test
+          refused() {
+            local what=$1 out; shift
+            if out=$("$@" 2>&1); then echo "::error::allowed, but should not be: $what"; exit 1; fi
+            grep -qE "AccessDenied|not authorized|Forbidden" <<< "$out" || { echo "::error::failed for another reason: $what"; exit 1; }
+            echo "refused: $what"
+          }
+          refused "write to silver" aws s3api put-object --bucket "$BUCKET" --key dev/silver/_access_test --body /tmp/test
+          refused "delete from silver" aws s3api delete-object --bucket "$BUCKET" --key dev/silver/_access_test
+          refused "read bronze" aws s3api get-object --bucket "$BUCKET" --key dev/bronze/ojk_bprs/period=2023-09-30/bank=620004/rasio.xlsx /tmp/y
+          refused "read Terraform's state" aws s3api get-object --bucket "$BUCKET" --key terraform/dev.tfstate /tmp/y
+          refused "write the state of a bank-quarter" aws dynamodb put-item --table-name "$TABLE" --item '{"bank_code":{"S":"_access_test"},"period":{"S":"x"}}'
+          refused "list users" aws iam list-users
