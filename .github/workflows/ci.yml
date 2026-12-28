@@ -94,3 +94,6 @@ jobs:
             # Assigned to the owner, because GitHub then sends a notification.
             gh issue create --title "Reports are due" --body-file issue.md --label reports-due --assignee "$OWNER"
           fi
+      # Without this for 3 days, AWS sends an email (infra/terraform/alarm.tf).
+      - name: Send a sign of life to AWS
+        run: aws cloudwatch put-metric-data --namespace BPRS --metric-name DailyJobFinished --value 1

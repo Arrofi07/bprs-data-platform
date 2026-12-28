@@ -126,6 +126,17 @@ data "aws_iam_policy_document" "github" {
       values   = ["_pipeline"]
     }
   }
+
+  statement {
+    sid       = "SendSignOfLife"
+    actions   = ["cloudwatch:PutMetricData"]
+    resources = ["*"] # AWS allows no narrower choice here, only the condition below
+    condition {
+      test     = "StringEquals"
+      variable = "cloudwatch:namespace"
+      values   = ["BPRS"]
+    }
+  }
 }
 
 resource "aws_iam_role_policy" "github" {

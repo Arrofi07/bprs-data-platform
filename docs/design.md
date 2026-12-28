@@ -412,9 +412,8 @@ Dec 2024 unit change.
 
 S3 buckets (versioning, encryption, public access block, lifecycle rules) · Glue databases
 and the silver table (partition projection) · Athena workgroups · DynamoDB table · read-only
-IAM user for the dashboard. The Terraform state is in the data bucket (`terraform/`).
-
-Added in Phase 5: OIDC provider and IAM role for GitHub · CloudWatch alarm and SNS topic.
+IAM user for the dashboard · OIDC provider and IAM role for GitHub · CloudWatch alarm and SNS
+topic. The Terraform state is in the data bucket (`terraform/`).
 
 `terraform apply` stays a manual step on the laptop. Doing it from GitHub would need a role
 that may change almost everything in the account, from a public repository.
@@ -642,10 +641,10 @@ reports are due, and an alarm on AWS watches GitHub. No server.
 - [ ] The daily job has run unattended for 7 days
 - [ ] A dbt change pushed to `main` goes live by itself, and a broken one does not reach the
       live tables
-- [ ] A forced failure sends an email
+- [x] A forced failure sends an email
 - [ ] A due report opens a reminder, which closes after `bprs_extract` has loaded it
 - [ ] A missing heartbeat sends an email
-- [ ] GitHub stores no AWS key
+- [x] GitHub stores no AWS key
 
 **Possible later:** run Airflow with `bprs_transform` on a small EC2 server, started and
 stopped every day. It would take over step 3; everything else stays the same.
