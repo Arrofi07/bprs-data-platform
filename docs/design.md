@@ -603,10 +603,16 @@ hand. Docker uses the laptop's internet connection, so OJK answers.
 
 **Done when**
 - [ ] The DAGs run end to end against AWS dev
-- [ ] Success, failure and nothing-due runs all reach the final task
-- [ ] A failed task, including a single failed unit, still marks the whole run as failed
-- [ ] After a failed dbt build, the next run builds again even if no unit is due
-- [ ] A run killed midway repeats only the units that were in progress
+- [x] Success, failure and nothing-due runs all reach the final task
+- [x] A failed task, including a single failed unit, still marks the whole run as failed
+- [x] After a failed dbt build, the next run builds again even if no unit is due
+- [x] A run killed midway repeats only the units that were in progress
+
+**Result (2026-12-28):** the last four items were checked with 6 bank-quarters in a separate
+test environment, without contacting OJK. When the scheduler was killed during a load and
+started again, Airflow finished the same run by itself after about 5 minutes and repeated
+only the interrupted unit. The first item stays open until `bprs_extract` has downloaded a
+real bank-quarter into dev: 620006 2026-Q2 and 2026-Q3 are due again on 2027-01-04.
 
 ### Phase 5: Production
 - Decide first: is EC2 worth it if it only runs `bprs_transform`, a few minutes per run?
