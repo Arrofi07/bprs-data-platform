@@ -13,6 +13,7 @@ select
     report_code,
     line_no,
     account_label,
+    account_key,
     -- lower case, single spaces: used to match lines to metrics
     trim(regexp_replace(lower(account_label), '\s+', ' ')) as account_label_clean,
     -- which half of the balance sheet; empty for the other reports

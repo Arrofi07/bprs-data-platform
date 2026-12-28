@@ -84,11 +84,6 @@ Learned from the earlier tool:
 - Each report header contains `"<code> - <bank name>"`, which lets us verify we got
   the bank we asked for.
 
-Still to verify:
-- **Is `laba_rugi` cumulative from January?** Indonesian published income statements
-  usually are. If so, QoQ growth is only valid on standalone quarters, which dbt must
-  derive. Verified in Phase 2 by comparing consecutive quarters.
-
 Verified on 2026-12-26 (bank 620004, 2023-Q3, from a laptop):
 - **Identical downloads produce different files**: two downloads of `rasio` had different
   file hashes but equal cell values, which confirms decision 11.
@@ -102,6 +97,15 @@ Verified on 2026-12-26 (bank 620004, 2023-Q3, from a laptop):
 - **OJK does not answer AWS**: EC2 in Stockholm (`eu-north-1`, 2026-12-26) and Jakarta
   (`ap-southeast-3`, 2026-12-27) both timed out connecting to `cfs.ojk.go.id` and
   `www.ojk.go.id`, while other sites worked. A laptop gets an answer (decision 18).
+
+Verified on 2026-12-28 (3 banks, 2024-Q3 to 2025-Q2):
+- **`laba_rugi` counts from January**: income, costs and profit start again every Q1.
+  dbt derives the profit of each quarter alone (`int_quarterly_profit`).
+- **Published ratios can be wrong**: bank 620006 reported 2024-Q4 ratios as decimals (NPF
+  gross 0.31 instead of about 32.65%), and its 2025-Q1 NPF gross (29.66%) does not match
+  its own asset quality report (40.31%). They are shown as published, with a warning
+  (decision 22).
+- **OJK is slow**: 5–15 seconds per report.
 
 ### 2.4 Politeness
 A run handles at most 30 bank-quarters: 30 × 9 reports × 2 requests = **540 requests**,
@@ -348,7 +352,7 @@ Status rules:
 | `stg_report_line` | line × metric | Types cast; values converted to full rupiah (×1000 for `ribuan_rupiah`, ratios untouched) |
 | `stg_bank` | bank | From the config seed |
 | `int_metric_values` | bank × quarter × metric | Key metrics picked by a seed of label patterns |
-| `int_quarterly_profit` | bank × quarter | Standalone-quarter profit; only needed if `laba_rugi` is cumulative (§2.3) |
+| `int_quarterly_profit` | bank × quarter | Standalone-quarter profit; `laba_rugi` counts from January (§2.3) |
 | `dim_bank` | bank | code, name, active flag, size group |
 | `dim_period` | quarter | year, quarter, quarter end date, label |
 | `dim_account` | report × account_key | latest label, display order, parent |
@@ -380,7 +384,7 @@ dbt tests, run whenever silver has changed since the last successful build, and 
 - **Identity**: the bank name in the report header matches the configured bank.
 
 The two sum tests allow a small rounding tolerance, because values before Dec 2024 are
-reported in thousands. The tolerance is set and documented in Phase 2.
+reported in thousands. The tolerance is Rp 5,000 per check.
 
 **Freshness** is not a dbt test: dbt is skipped when nothing changed, which is exactly
 when data goes stale. The health check covers it instead (§7.5).
@@ -525,9 +529,11 @@ all 9 reports (8 parsed, `info_lainnya` stored raw)
 - Check whether `laba_rugi` is cumulative; derive standalone quarters if so
 
 **Done when**
-- [ ] All dbt tests pass, with a documented rounding tolerance
-- [ ] There is no ×1000 jump at Dec 2024
-- [ ] The dashboard shows a correct QoQ trend
+- [x] All dbt tests pass, with a documented rounding tolerance
+- [x] There is no ×1000 jump at Dec 2024
+- [x] The dashboard shows a correct QoQ trend
+
+**Still open:** `dim_bank`, `dim_period`, `dim_account` and `fct_report_line`.
 
 ### Phase 3: Planner and full history
 - DynamoDB state, planner, retry rules, recheck of recent quarters
@@ -610,3 +616,4 @@ all 9 reports (8 parsed, `info_lainnya` stored raw)
 | 19 | AWS region `eu-north-1` (Stockholm) | `ap-southeast-3` (Jakarta) | Region assigned to the account; Jakarta has no advantage once extraction is off AWS |
 | 20 | Gold tables use Iceberg | Hive tables | The Athena workgroup forces its own output location, so Hive tables would land in the results bucket, which is emptied after 7 days |
 | 21 | Show OJK's published FDR, not our own | Calculate it from deposits and financing | Our sums give a different ratio (about 77% against 71.96% for 2024-Q4), so OJK defines it differently |
+| 22 | Show doubtful ratios as published, with a warning | Correct them silently, hide them | The source stays visible. A quarter is marked when published NPF gross is more than 1 percentage point away from our own calculation; errors in other ratios are not detected |

@@ -63,6 +63,7 @@ resource "aws_glue_catalog_table" "report_line" {
         ["report_code", "string"],
         ["line_no", "int"],
         ["account_label", "string"],
+        ["account_key", "string"],
         ["metric", "string"],
         ["value", "double"],
         ["unit", "string"],

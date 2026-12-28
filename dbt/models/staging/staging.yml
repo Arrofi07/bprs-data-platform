@@ -9,6 +9,8 @@ models:
   - name: stg_report_line
     description: Report lines with every amount in full rupiah; ratios stay in percent
     columns:
+      - name: account_key
+        data_tests: [not_null]
       - name: value
         data_tests: [not_null]
       - name: unit
@@ -18,4 +20,13 @@ models:
       - name: report_code
         data_tests:
           - accepted_values:
-              arguments: {values: [posisi_keuangan, laba_rugi, rasio]}
+              arguments:
+                values:
+                  - posisi_keuangan
+                  - laba_rugi
+                  - rasio
+                  - kualitas_aset
+                  - bagi_hasil
+                  - kontinjensi
+                  - zakat_wakaf
+                  - dana_kebajikan

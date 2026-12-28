@@ -7,6 +7,17 @@ models:
       - name: period
         data_tests: [not_null]
       - name: laba_bersih_rupiah
-        description: Net profit as published; probably cumulative from January (design.md §2.3)
+        description: Net profit as published, counted from January
+      - name: laba_bersih_kuartal_rupiah
+        description: Net profit of this quarter alone; empty if the quarter before is not loaded
+      - name: total_aset_qoq_persen
+        description: Growth since the quarter before; empty if that quarter is not loaded
       - name: npf_gross_persen
-        description: Empty for older quarters, where OJK does not publish it
+        description: As published; empty for older quarters, where OJK does not publish it
+      - name: npf_gross_hitung_persen
+        description: Calculated from the asset quality report
+        data_tests: [not_null]
+      - name: rasio_meragukan
+        description: >
+          True if published and calculated NPF gross differ by more than 1 percentage point.
+          The published ratios of that quarter may be wrong, e.g. entered as decimals.

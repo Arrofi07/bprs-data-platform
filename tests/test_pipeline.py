@@ -32,13 +32,14 @@ def test_parse_writes_the_silver_table_and_rerun_does_not_duplicate(tmp_path, mo
     files = list((tmp_path / "silver/report_line" / UNIT).iterdir())
     assert [f.name for f in files] == ["data.parquet"]
     rows = pq.ParquetFile(files[0]).read().to_pylist()
-    assert len(rows) == 82
+    assert len({(r["report_code"], r["account_key"], r["metric"]) for r in rows}) == len(rows)
+    assert len({r["report_code"] for r in rows}) == 8
     total = next(r for r in rows if r["account_label"] == "Total Aset")
     assert (total["value"], total["unit"]) == (434272440, "ribuan_rupiah")
     assert total["source_file"].endswith("posisi_keuangan.xlsx")
     with (tmp_path / "copy.csv").open(encoding="utf-8", newline="") as file:
         copy = list(csv.DictReader(file))
-    assert len(copy) == 82 and copy[0]["bank_code"] == "620004"
+    assert len(copy) == len(rows) and copy[0]["bank_code"] == "620004"
 
 
 def test_parse_without_downloads_says_what_to_do(tmp_path, monkeypatch):

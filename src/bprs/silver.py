@@ -16,6 +16,7 @@ SCHEMA = pa.schema(
         ("report_code", pa.string()),
         ("line_no", pa.int32()),
         ("account_label", pa.string()),
+        ("account_key", pa.string()),
         ("metric", pa.string()),
         ("value", pa.float64()),
         ("unit", pa.string()),

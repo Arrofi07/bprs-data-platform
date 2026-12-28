@@ -1,3 +1,5 @@
 # Banks the platform covers. `name` must match OJK's registered name exactly.
 banks:
   - {code: "620004", name: "PT Bank Perekonomian Rakyat Syariah Amanah Ummah"}
+  - {code: "620002", name: "PT Bank Perekonomian Rakyat Syariah Amanah Rabbaniah"}
+  - {code: "620006", name: "PT Bank Perekonomian Rakyat Syariah Hasanah Mandiri"}

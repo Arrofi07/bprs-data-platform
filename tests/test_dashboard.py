@@ -7,17 +7,43 @@ import streamlit as st
 from streamlit.testing.v1 import AppTest
 
 APP = str(Path(__file__).parents[1] / "dashboard" / "app.py")
-HEADER = (
-    "bank_code bank_name period quarter total_aset_rupiah dana_pihak_ketiga_rupiah "
-    "pembiayaan_rupiah laba_bersih_rupiah kpmm_persen npf_net_persen npf_gross_persen "
-    "roa_persen bopo_persen fdr_persen cash_ratio_persen"
-).split()
-OLD = "1|Bank A|2023-09-30|2023-Q3|4.3427244E11|3.8E11|3.0E11|7.5E9|20.78|1.5||2.98|74|72|19"
-NEW = "1|Bank A|2024-12-31|2024-Q4|5.3081601239E11|4.8E11|3.7E11|8.8E9|18.9|1.4|3.63|2|79|71|27"
+OLD = {
+    "bank_code": "1",
+    "bank_name": "Bank A",
+    "period": "2023-09-30",
+    "quarter": "2023-Q3",
+    "total_aset_rupiah": "4.3427244E11",
+    "dana_pihak_ketiga_rupiah": "3.8E11",
+    "pembiayaan_rupiah": "3.0E11",
+    "laba_bersih_rupiah": "7.5E9",
+    "laba_bersih_kuartal_rupiah": None,
+    "total_aset_qoq_persen": None,
+    "dana_pihak_ketiga_qoq_persen": None,
+    "pembiayaan_qoq_persen": None,
+    "kpmm_persen": "20.78",
+    "npf_net_persen": "1.5",
+    "npf_gross_persen": None,
+    "roa_persen": "2.98",
+    "bopo_persen": "74.49",
+    "fdr_persen": "72.78",
+    "cash_ratio_persen": "19.65",
+    "npf_gross_hitung_persen": "3.91",
+    "rasio_meragukan": "false",
+}
+NEW = OLD | {
+    "period": "2024-12-31",
+    "quarter": "2024-Q4",
+    "total_aset_rupiah": "5.3081601239E11",
+    "laba_bersih_kuartal_rupiah": "-2.849E10",
+    "total_aset_qoq_persen": "8.49",
+    "npf_gross_persen": "0.31",
+    "npf_gross_hitung_persen": "32.65",
+    "rasio_meragukan": "true",
+}
 
 
 def open_page(state="SUCCEEDED"):
-    rows = [HEADER, *([cell or None for cell in line.split("|")] for line in (OLD, NEW))]
+    rows = [list(OLD), list(OLD.values()), list(NEW.values())]
     data = [{"Data": [{"VarCharValue": c} if c else {} for c in row]} for row in rows]
     athena = MagicMock()
     athena.get_query_execution.return_value = {"QueryExecution": {"Status": {"State": state}}}
@@ -33,7 +59,8 @@ def test_shows_the_latest_quarter_first():
     page, metrics = open_page()
     assert page.subheader[0].value == "2024-Q4: figures as of 31 December 2024"
     assert metrics["Total assets"] == "Rp 530.8 bn"
-    assert metrics["NPF gross"] == "3.63%"
+    assert metrics["Net profit, this quarter"] == "-Rp 28.5 bn"
+    assert page.metric[0].delta == "+8.5% vs quarter before"
 
 
 def test_switching_quarter_changes_every_card():
@@ -42,10 +69,20 @@ def test_switching_quarter_changes_every_card():
     metrics = {m.label: m.value for m in page.metric}
     assert page.subheader[0].value == "2023-Q3: figures as of 30 September 2023"
     assert metrics["Total assets"] == "Rp 434.3 bn"
-    assert metrics["NPF gross"] == "Not published"
+    assert metrics["NPF gross, published"] == "Not published"
+    assert metrics["Net profit, this quarter"] == "Not available"
+    assert page.metric[0].delta == ""
 
 
 def test_failed_query_shows_a_message():
     page, metrics = open_page(state="FAILED")
     assert "could not be loaded" in page.error[0].value
     assert not metrics
+
+
+def test_doubtful_ratios_show_a_warning_and_stay_uncorrected():
+    page, metrics = open_page()
+    assert "0.31%" in page.warning[0].value and "32.65%" in page.warning[0].value
+    assert metrics["NPF gross, published"] == "0.31%"
+    page.selectbox[1].select("2023-Q3").run()
+    assert not page.warning

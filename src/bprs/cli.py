@@ -13,7 +13,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 
 from bprs.extract import REPORT_TYPES, fetch_report, new_session
-from bprs.parse import COLUMNS, parse_report
+from bprs.parse import CORE_REPORTS, LAYOUTS, parse_report
 from bprs.silver import SilverRow, to_csv, to_parquet
 from bprs.storage import open_storage
 
@@ -51,12 +51,15 @@ def parse(args: argparse.Namespace) -> None:
     storage = open_storage(args.data)
     now = datetime.now(UTC).replace(tzinfo=None)
     rows: list[SilverRow] = []
-    for report in COLUMNS:
+    for report in LAYOUTS:
         key = unit_key("bronze/ojk_bprs", args.period, args.bank, f"{report}.xlsx")
         try:
             content = storage.read(key)
         except FileNotFoundError:
-            raise SystemExit(f"{storage.path(key)} not found: run `bprs fetch` first") from None
+            if report in CORE_REPORTS:
+                raise SystemExit(f"{storage.path(key)} not found: run `bprs fetch` first") from None
+            print(f"{report:16} no file, skipped")
+            continue
         lines = parse_report(content, report, args.bank, args.period)
         print(f"{report:16} {len(lines):>3} rows")
         rows += [

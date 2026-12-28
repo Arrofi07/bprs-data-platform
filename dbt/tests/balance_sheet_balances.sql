@@ -1,4 +1,5 @@
 -- Total assets must exist and equal total liabilities and equity.
+-- Tolerance Rp 5,000: until Sept 2024 amounts were rounded to thousands.
 with totals as (
     select
         bank_code,
@@ -13,4 +14,4 @@ select *
 from totals
 where assets is null
     or liabilities_equity is null
-    or assets <> liabilities_equity
+    or abs(assets - liabilities_equity) > 5000
