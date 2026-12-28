@@ -8,6 +8,10 @@ from boto3.dynamodb.conditions import Key
 
 STATUSES = ("loaded", "partial", "no_data", "failed", "unavailable")
 
+# Two extra items in the same table, about the pipeline instead of a bank-quarter.
+DBT_KEY = {"bank_code": "_pipeline", "period": "dbt"}
+LAST_RUN_KEY = {"bank_code": "_pipeline", "period": "last_run"}
+
 
 @dataclass(frozen=True)
 class UnitState:
@@ -68,10 +72,28 @@ class DynamoState:
                 {
                     "Update": {
                         "TableName": name,
-                        "Key": {"bank_code": "_pipeline", "period": "dbt"},
+                        "Key": DBT_KEY,
                         "UpdateExpression": "SET silver_changed_at = :now",
                         "ExpressionAttributeValues": {":now": state.last_attempt_at.isoformat()},
                     }
                 }
             )
         self.table.meta.client.transact_write_items(TransactItems=writes)
+
+    def silver_to_build(self) -> str | None:
+        """The version of silver that dbt has not built yet, or None if gold is up to date."""
+        item = self.table.get_item(Key=DBT_KEY, ConsistentRead=True).get("Item", {})
+        version = item.get("silver_changed_at")
+        return version if version != item.get("built_from") else None
+
+    def save_built_from(self, version: str) -> None:
+        """Call this only after a successful dbt build, with the version read before it."""
+        self.table.update_item(
+            Key=DBT_KEY,
+            UpdateExpression="SET built_from = :version",
+            ExpressionAttributeValues={":version": version},
+        )
+
+    def save_heartbeat(self, now: datetime) -> None:
+        """Shows that a run reached its end, whether it was successful or not."""
+        self.table.put_item(Item=LAST_RUN_KEY | {"finished_at": now.isoformat()})

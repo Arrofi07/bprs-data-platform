@@ -27,6 +27,7 @@ dashboard = [
     "streamlit>=1.40",
 ]
 dbt = [
+    "boto3[crt]>=1.42", # crt: needed for `aws login`
     "dbt-athena>=1.9",
     "dbt-core>=1.9",
 ]

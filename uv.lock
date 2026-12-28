@@ -213,6 +213,7 @@ dashboard = [
     { name = "streamlit" },
 ]
 dbt = [
+    { name = "boto3", extra = ["crt"] },
     { name = "dbt-athena" },
     { name = "dbt-core" },
 ]
@@ -236,6 +237,7 @@ dashboard = [
     { name = "streamlit", specifier = ">=1.40" },
 ]
 dbt = [
+    { name = "boto3", extras = ["crt"], specifier = ">=1.42" },
     { name = "dbt-athena", specifier = ">=1.9" },
     { name = "dbt-core", specifier = ">=1.9" },
 ]

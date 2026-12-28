@@ -16,6 +16,7 @@ Daily runs with Airflow come later. Plan, data model and decisions:
 | Folder | What it does |
 |---|---|
 | `src/bprs` | Command line tool: downloads reports and turns them into one table |
+| `airflow` | Workflows that run these steps in order |
 | `dbt` | Converts units, builds the key metrics and tests them |
 | `dashboard` | Streamlit page that reads the finished table |
 | `infra/terraform` | S3, Glue, Athena and DynamoDB |
@@ -41,7 +42,8 @@ uv run dbt build --project-dir dbt --profiles-dir dbt
 uv run streamlit run dashboard/app.py
 ```
 
-Airflow is being added (Phase 4). It runs in Docker and has no workflows yet:
+Airflow is being added (Phase 4). It runs in Docker, with your `aws login`. So far it has one
+workflow, `bprs_transform`, which runs dbt when there is new data:
 
 ```
 docker compose up -d --build     # then open http://localhost:8080

@@ -5,7 +5,7 @@
 
 x-airflow: &airflow
   image: bprs-airflow
-  environment:
+  environment: &settings
     AIRFLOW__CORE__EXECUTOR: LocalExecutor
     AIRFLOW__CORE__PARALLELISM: 2 # tasks at the same time; keeps memory use low
     AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://api-server:8080/execution/
@@ -67,10 +67,24 @@ services:
     depends_on: &ready
       init: {condition: service_completed_successfully}
 
-  # Starts the tasks in the right order, and runs them (LocalExecutor).
+  # Starts the tasks in the right order, and runs them (LocalExecutor). Only this program
+  # gets the AWS login, because only this one runs our code.
   scheduler:
     <<: *airflow
     command: scheduler
+    environment:
+      <<: *settings
+      BPRS_ENV: dev
+      AWS_PROFILE: bprs
+      AWS_DEFAULT_REGION: eu-north-1
+      DBT_TARGET_PATH: /tmp/dbt/target # the project folder itself is read-only
+      DBT_LOG_PATH: /tmp/dbt/logs
+    volumes:
+      - ./airflow/dags:/opt/airflow/dags:ro
+      - ./dbt:/opt/airflow/dbt:ro
+      - ~/.aws:/home/airflow/.aws # writable, because the login renews its keys there
+      - logs:/opt/airflow/logs
+      - secrets:/opt/airflow/secrets
     depends_on:
       <<: *ready
       api-server: {condition: service_healthy}
