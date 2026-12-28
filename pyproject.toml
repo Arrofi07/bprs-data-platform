@@ -21,6 +21,10 @@ build-backend = "hatchling.build"
 packages = ["src/bprs"]
 
 [dependency-groups]
+dashboard = [
+    "pandas>=2.2",
+    "streamlit>=1.40",
+]
 dbt = [
     "dbt-athena>=1.9",
     "dbt-core>=1.9",
@@ -34,4 +38,4 @@ line-length = 100
 select = ["E", "F", "I", "UP", "B"]
 
 [tool.uv]
-default-groups = ["dev", "dbt"]
+default-groups = ["dev", "dbt", "dashboard"]
