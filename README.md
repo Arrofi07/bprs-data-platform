@@ -9,8 +9,8 @@ OJK → laptop → S3 (Excel → Parquet) → Athena + dbt → Streamlit dashboa
 
 **Live dashboard:** https://bprs-dashboard.streamlit.app
 
-**Status:** Phase 3 of 6 is done: three banks, with their full history since 2020.
-A daily job on GitHub comes next. Plan, data model and decisions:
+**Status:** Phase 4 of 6 is done: three banks with their full history since 2020, loaded with
+Airflow. A daily job on GitHub comes next. Plan, data model and decisions:
 [docs/design.md](docs/design.md).
 
 | Folder | What it does |
@@ -42,7 +42,7 @@ uv run dbt build --project-dir dbt --profiles-dir dbt
 uv run streamlit run dashboard/app.py
 ```
 
-Airflow is being added (Phase 4). It runs in Docker, with your `aws login`. It has two
+Or use Airflow, which does the same in Docker with your `aws login`. It has two
 workflows, started by hand: `bprs_extract` loads what is missing (like `bprs run`), then
 starts `bprs_transform`, which runs dbt if there is new data:
 

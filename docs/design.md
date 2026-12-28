@@ -600,7 +600,7 @@ hand. Docker uses the laptop's internet connection, so OJK answers.
   working without it.
 
 **Done when**
-- [ ] The DAGs run end to end against AWS dev
+- [x] The DAGs run end to end against AWS dev
 - [x] Success, failure and nothing-due runs all reach the final task
 - [x] A failed task, including a single failed unit, still marks the whole run as failed
 - [x] After a failed dbt build, the next run builds again even if no unit is due
@@ -609,8 +609,9 @@ hand. Docker uses the laptop's internet connection, so OJK answers.
 **Result (2026-12-28):** the last four items were checked with 6 bank-quarters in a separate
 test environment, without contacting OJK. When the scheduler was killed during a load and
 started again, Airflow finished the same run by itself after about 5 minutes and repeated
-only the interrupted unit. The first item stays open until `bprs_extract` has downloaded a
-real bank-quarter into dev: 620006 2026-Q2 and 2026-Q3 are due again on 2027-01-04.
+only the interrupted unit. The first item was checked against dev with four real units and
+temporary settings that made them due: two rechecks downloaded all reports again and found
+no changes, and for 620006 OJK still has no 2026-Q3 reports and no 2026-Q2 `kualitas_aset`.
 
 ### Phase 5: Production with GitHub Actions
 Scope: the laptop only downloads. GitHub builds and tests gold every day, reminds us when
@@ -623,7 +624,8 @@ reports are due, and an alarm on AWS watches GitHub. No server.
    sides: it can read silver, and it cannot write there.
 3. **Daily build**: if silver or `dbt/` has changed, build and test in `bprs_test_gold`, then
    build `bprs_dev_gold`. `built_from` also records the version of the `dbt/` folder.
-   `bprs_extract` stops starting `bprs_transform`.
+   `bprs_extract` stops starting `bprs_transform`. A retry that finds nothing new should no
+   longer count as a change of silver; today it causes an unnecessary build.
 4. **Reminder**: a GitHub issue when a new quarter is due, or when a retry or recheck has
    been waiting for 7 days. One issue at a time; it closes by itself.
 5. **Alarm**: the job sends a heartbeat to CloudWatch; 3 days without one sends an email.
