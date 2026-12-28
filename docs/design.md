@@ -1,0 +1,606 @@
+# BPRS Data Platform — Design
+
+Status: **Draft v2** · Last updated: 2026-12-27
+
+An end-to-end data platform that collects quarterly published financial reports of
+Indonesian Islamic rural banks (BPRS, *Bank Perekonomian Rakyat Syariah*) from the
+OJK (Otoritas Jasa Keuangan) public reporting system, and turns them into tested,
+analysis-ready tables on AWS, served through a dashboard.
+
+The idea comes from an earlier desktop tool (the `ojk-scraping` repo) that
+downloads one bank's reports into Excel and builds a trend workbook. That tool stays
+as is; this project rebuilds the idea as a data platform.
+
+---
+
+## 1. Goals and non-goals
+
+### Goals
+- Ingest the 9 quarterly published reports for a configurable list of BPRS, from
+  **2020-Q1 onward**, automatically and incrementally.
+- Keep the source files as downloaded (bronze), a clean long-format dataset (silver),
+  and modelled, tested marts (gold).
+- Run unattended every day on AWS at low cost (a few USD per month).
+- Follow practices used in professional data teams: infrastructure as code, CI/CD,
+  no long-lived credentials (one documented exception, §7.2), data quality tests,
+  alerting, cost controls.
+- Serve key metrics (assets, deposits, financing, profit, NPF, FDR, ROA, BOPO, KPMM…)
+  with growth and peer comparison in a Streamlit dashboard.
+
+### Non-goals (v1)
+- Periods before December 2019 (old OJK template BPS-900, see §2.3).
+- Parsing the qualitative *Informasi Lainnya* report (management, shareholders):
+  stored as raw files only.
+- Real-time or intra-quarter data (the source is quarterly).
+- Managed Airflow (MWAA) — too expensive for this scope.
+
+---
+
+## 2. Source system
+
+### 2.1 Where the data comes from
+OJK publishes the reports through a Microsoft SSRS ReportViewer at
+`https://cfs.ojk.go.id/cfs/`. There is no official API. Each report is fetched in two
+requests:
+
+1. `GET ReportViewerForm.aspx?BankCodeNumber=<code>&BankCode=<exact name>&Month=<MM>&Year=<YYYY>&FinancialReportPeriodTypeCode=R&FinancialReportTypeCode=BPS-901-<type>`
+   → the server renders the report and embeds a 32-hex `ControlID` in the page.
+2. `GET Reserved.ReportViewerWebControl.axd?...&ControlID=<id>&OpType=Export&Format=EXCELOPENXML`
+   → returns the report as `.xlsx`.
+
+### 2.2 Reports (template BPS-901)
+
+| code | type | report | parse kind | core |
+|---|---|---|---|---|
+| `posisi_keuangan` | 000001 | Laporan Posisi Keuangan (balance sheet) | single value column | yes |
+| `laba_rugi` | 000002 | Laporan Laba Rugi (income statement) | single value column | yes |
+| `kontinjensi` | 000009 | Komitmen dan Kontinjensi | single value column | |
+| `rasio` | 000003 | Rasio Keuangan | single value column (%) | yes |
+| `zakat_wakaf` | 000004 | Sumber dan Penyaluran Zakat dan Wakaf | single value column | |
+| `dana_kebajikan` | 000005 | Sumber dan Penggunaan Dana Kebajikan | single value column | |
+| `bagi_hasil` | 000006 | Distribusi Bagi Hasil (profit sharing) | multiple named columns | |
+| `kualitas_aset` | 000007 | Kualitas Aset Produktif (asset quality) | L / DPK / KL / D / M / Jumlah | yes |
+| `info_lainnya` | 000008 | Informasi Lainnya | raw only (qualitative) | |
+
+A core report must contain rows for a bank-quarter to count as `loaded` (§5.3).
+
+### 2.3 Known quirks
+Learned from the earlier tool:
+- **Quarterly only**: March, June, September, December.
+- **Template change at Dec 2019** (POJK 37/2019): before that, OJK used BPS-900 with a
+  combined asset-quality/ratio/other report. Starting at 2020-Q1 means every period
+  uses BPS-901, so no old-template logic is needed.
+- **Unit change at Dec 2024**: values switched from *Ribuan Rp.* (thousands) to
+  *Satuan Rp.* (rupiah). The unit is printed in the report header; normalisation
+  happens in dbt, not in the scraper.
+- **Exact bank name required**: `BankCode` must match OJK's registered name exactly.
+  A wrong name does not error; it silently returns no report.
+- **Merged cells**: some rows have fewer values than headers. Values must be read by
+  header column position, never by "first number in the row".
+- **Footnotes**: every report ends with numbered disclaimer rows ("1. Laporan keuangan
+  tahunan…") that the parser must stop at.
+- **Repeated generic labels** ("Lainnya", "JUMLAH", "Total Penerimaan") appear under
+  different parents, so accounts need a hierarchical key (§5.2).
+- Each report header contains `"<code> - <bank name>"`, which lets us verify we got
+  the bank we asked for.
+
+Still to verify:
+- **Is `laba_rugi` cumulative from January?** Indonesian published income statements
+  usually are. If so, QoQ growth is only valid on standalone quarters, which dbt must
+  derive. Verified in Phase 2 by comparing consecutive quarters.
+
+Verified on 2026-12-26 (bank 620004, 2023-Q3, from a laptop):
+- **Identical downloads produce different files**: two downloads of `rasio` had different
+  file hashes but equal cell values, which confirms decision 11.
+- **Two value columns**: `posisi_keuangan` and `laba_rugi` show the current quarter
+  (*Posisi Tanggal Laporan*) and the same quarter a year earlier (*Posisi yang Sama
+  Tahun Sebelumnya*). The parser must pick the first by its header.
+- **Labels change over time**: in 2023-Q3 `rasio` has NPF net only, while 2024-Q4 also
+  has NPF gross; the balance sheet total is *Total Liabilitas dan Ekuitas* in 2023-Q3 and
+  *Total Liabilitas, Dana Syirkah Temporer dan Ekuitas* in 2024-Q4. Where NPF gross is
+  missing it must be calculated from `kualitas_aset`.
+- **OJK does not answer AWS**: EC2 in Stockholm (`eu-north-1`, 2026-12-26) and Jakarta
+  (`ap-southeast-3`, 2026-12-27) both timed out connecting to `cfs.ojk.go.id` and
+  `www.ojk.go.id`, while other sites worked. A laptop gets an answer (decision 18).
+
+### 2.4 Politeness
+A run handles at most 30 bank-quarters: 30 × 9 reports × 2 requests = **540 requests**,
+with a fixed delay between requests and bounded retries. Outside the backfill, most
+runs make no requests. Loaded files are only downloaded again by the recheck (§4.2).
+
+---
+
+## 3. Architecture
+
+```
+                       ┌──────────────── EC2 (runs ~1 h/day) ─────────────────────┐
+EventBridge Scheduler ─►  boot: check out released version, start Docker Compose   │
+  start 01:45 WIB      │  Airflow 3 (LocalExecutor)                                │
+  backup stop 05:45    │   sync → plan → (extract → to_parquet → record)[unit]     │
+                       │   → dbt build → heartbeat → watcher → stop instance       │
+                       └─────────┬─────────────────────────────────────────────────┘
+                                 │ IAM instance role (no access keys)
+   OJK CFS ──► S3 bronze/   raw .xlsx, as downloaded
+               S3 silver/   Parquet, long format, partitioned by period / bank
+               S3 gold/     dbt-athena marts
+                     │
+              Glue Data Catalog + Athena  ◄── Streamlit dashboard (read-only IAM)
+
+   DynamoDB      ingestion state (drives the planner) + run heartbeat
+   Lambda        daily health check outside the instance (heartbeat, freshness)
+   CloudWatch    logs · Telegram: failure alerts · AWS Budgets: cost alerts
+   Terraform     all infrastructure · GitHub Actions: CI/CD via OIDC
+```
+
+**Extraction runs on a laptop, not on AWS** (decision 18), because OJK does not answer
+AWS addresses. The laptop plans, downloads and uploads to bronze; everything after bronze
+runs on AWS. The diagram above and the DAG in §4.3 still show extraction on EC2: how the
+two halves are scheduled and hand over is designed before Phase 4. Phases 1–3 run from the
+laptop CLI and are not affected.
+
+A **unit** is one (bank, quarter). It is the unit of work everywhere in the pipeline.
+
+### Components
+
+| Layer | Technology | Notes |
+|---|---|---|
+| Orchestration | Apache Airflow 3 (LocalExecutor) in Docker Compose | Airflow's own metadata DB is a Postgres container on the instance |
+| Compute | EC2 (ARM, ~4 GB RAM) | Started by EventBridge Scheduler, stops itself after the run; a second schedule stops it if that fails |
+| Data lake | S3 | bronze / silver / gold prefixes, versioning and encryption on, public access blocked |
+| Catalog | AWS Glue Data Catalog | partition projection on silver, so no crawlers or `MSCK REPAIR` |
+| Query engine | Amazon Athena | dedicated workgroups with a bytes-scanned limit |
+| Transformation | dbt-core + dbt-athena | staging → intermediate → marts, plus tests |
+| Pipeline state | DynamoDB (on-demand) | small table |
+| Health check | Lambda + EventBridge Scheduler | runs even when the instance never started |
+| Serving | Streamlit (Community Cloud) | read-only IAM user scoped to Athena + gold |
+| IaC | Terraform (state in S3) | everything except the account bootstrap |
+| CI/CD | GitHub Actions + OIDC | no AWS keys stored in GitHub |
+
+The pipeline code is **orchestrator-agnostic**: Airflow tasks only call functions in
+the `bprs` Python package, which also has a CLI. The same code can run from a laptop,
+Airflow, or a GitHub Actions cron job.
+
+---
+
+## 4. Ingestion and scheduling
+
+### 4.1 Batch strategy
+Each run processes up to `max_units_per_run` units (default 30), across several
+quarters if needed.
+
+As of December 2026 there are 27 eligible quarters (2020-Q1 … 2026-Q3); 2026-Q4 becomes
+eligible around 1 March 2027.
+
+| Backfill | Units | Runs |
+|---|---|---|
+| First bank (620004), full history | 27 | 1 |
+| The other two starting banks | 54 | 2 |
+| About 17 more banks | 459 | 16 |
+
+The first backfills are started by hand from the CLI. The daily schedule begins in
+production (Phase 5) and has no end date: most days nothing is due, and new quarters,
+retries and rechecks are picked up when they are.
+
+### 4.2 Planner (state-driven, not date-driven)
+The plan is computed from the state table, not from the run date:
+
+1. Eligible quarters = `start_period` … the latest quarter whose end date +
+   `publication_lag_days` (default 60) has passed.
+2. A unit is **due** according to its status:
+
+   | Status | Due again |
+   |---|---|
+   | no state yet | immediately |
+   | `failed` | next run; after 4 failures in a row, alert and retry weekly |
+   | `partial` | weekly |
+   | `no_data` | weekly for 8 attempts, then monthly |
+   | `loaded` | monthly recheck, latest 4 quarters only |
+   | `unavailable` | never (set manually, with a reason) |
+
+3. New units come first, then retries, then rechecks, each oldest quarter first. Take
+   up to `max_units_per_run`. If nothing is due, the plan is an empty list.
+4. A **recheck** downloads a loaded unit again and compares a hash of its cell values.
+   If they changed, the new file replaces the old one; S3 versioning keeps the original.
+
+Consequences:
+- A failed or missed day skips nothing; the next run retries the same work.
+- State is written as each unit finishes, so an interrupted run repeats only the units
+  that were still in progress.
+- A bank added to the config later is backfilled from 2020 automatically.
+- A quarter that OJK publishes late is never dropped, and never blocks the queue.
+- Corrections that a bank publishes later are picked up for the latest 4 quarters.
+
+### 4.3 Airflow DAG `bprs_daily`
+
+| Task | What it does |
+|---|---|
+| `sync_banks` | Read `config/pipeline.yml` and register the bank list |
+| `plan_batch` | Run the planner; return a list of `{bank, period}` units (may be empty) |
+| `process_unit` (task group, mapped per unit) | The three steps below, run separately for each unit |
+| ├ `extract` | Fetch the 9 reports and write raw `.xlsx` files to bronze; a recheck with no changes writes nothing |
+| ├ `to_parquet` | Parse bronze files and write one silver Parquet file (overwrite) |
+| └ `record_unit` | Write this unit's status, attempts and row counts to DynamoDB; if silver changed, also update `silver_changed_at` (§5.3) |
+| `dbt_build` | Run dbt models and tests on Athena; skipped if gold is already up to date with silver |
+| `write_heartbeat` | Write the run heartbeat to DynamoDB |
+| `watcher` | Fail if any earlier task failed, so the run is marked as failed |
+| `stop_instance` | Stop the EC2 instance |
+
+**Behaviour when a run does not go normally.** Airflow passes skips and failures
+downstream by default, and judges a run by its final tasks only, so this is set
+explicitly:
+- `record_unit` uses the trigger rule `all_done`: it runs even if its unit failed, and
+  records that unit as `failed`. If the instance dies first, the unit's state is
+  unchanged, so it is still due on the next run.
+- `dbt_build` uses `all_done`, so one failing bank does not block the others. It decides
+  whether to run by comparing `silver_changed_at` with `dbt_built_at`, not by looking at
+  the current run. `dbt_built_at` is only updated after a successful build, so a failed
+  build is retried on the next run even if no unit is due.
+- `write_heartbeat` uses `all_done`: it also runs when units failed or the plan was empty.
+- `watcher` is directly downstream of every task above and uses `one_failed`: it fails
+  if any of them failed and is skipped otherwise. Without it, a successful later task
+  would hide a failed unit.
+- `stop_instance` is a teardown task after `watcher`: it runs after failures and skips,
+  and does not affect the run's result. It stops the instance after a short delay, so
+  Airflow can save the final run state first.
+- Every task except `watcher` has a failure callback that sends a Telegram alert
+  (`watcher` would only repeat it).
+
+Settings: `catchup=False`, `max_active_runs=1`, limited per-task concurrency
+(polite to OJK), retries with backoff.
+
+### 4.4 Configuration (`config/pipeline.yml`)
+```yaml
+start_period: "2020-03"
+publication_lag_days: 60
+max_units_per_run: 30
+failed_attempts_before_alert: 4
+retry_after_days: 7
+no_data_weekly_attempts: 8
+slow_retry_days: 30        # no_data after the weekly attempts, and rechecks
+recheck_quarters: 4
+http: {request_delay_seconds: 1.0, timeout_seconds: 60, retries: 3}
+banks:
+  # 620004 is the first slice; add the other two in Phase 2
+  - {code: "620004", name: "PT Bank Perekonomian Rakyat Syariah Amanah Ummah"}
+  # - {code: "620002", name: "PT Bank Perekonomian Rakyat Syariah Amanah Rabbaniah"}
+  # - {code: "620006", name: "PT Bank Perekonomian Rakyat Syariah Hasanah Mandiri"}
+```
+These three banks are the starting set; more are added in Phase 6.
+
+---
+
+## 5. Data model
+
+### 5.1 Storage layout (S3)
+```
+s3://<bucket>/<env>/bronze/ojk_bprs/period=2020-03-31/bank=620004/posisi_keuangan.xlsx
+s3://<bucket>/<env>/silver/report_line/period=2020-03-31/bank=620004/data.parquet
+s3://<bucket>/<env>/gold/...                         (managed by dbt-athena)
+```
+`<env>` is `dev` or `prod`. Glue databases: `bprs_<env>_silver`, `bprs_<env>_gold`.
+
+Partition projection uses `enum` lists for both period and bank. Terraform generates
+them from `config/pipeline.yml`, so a new bank becomes queryable with the same merge
+that adds it.
+
+### 5.2 Silver: `report_line`
+
+| column | type | example | notes |
+|---|---|---|---|
+| bank_code | string | `620004` | partition |
+| period | date | `2024-12-31` | partition (quarter end) |
+| report_code | string | `kualitas_aset` | see §2.2 |
+| line_no | int | `5` | order of the line in the source report |
+| account_label | string | `a. Piutang Murabahah` | as printed |
+| account_key | string | `piutang::piutang murabahah` | hierarchical, numbering removed, lower-case |
+| metric | string | `dalam_perhatian_khusus` | see below |
+| value | double | `15430341614` | exactly as reported |
+| unit | string | `rupiah` | `rupiah`, `ribuan_rupiah`, `persen` |
+| bank_name_in_report | string | `PT Bank … Amanah Ummah` | from the report header |
+| source_file | string | `s3://…/kualitas_aset.xlsx` | lineage |
+| ingested_at | timestamp | | |
+
+**Metric names**: `nilai` for single-column reports; `lancar`,
+`dalam_perhatian_khusus`, `kurang_lancar`, `diragukan`, `macet`, `jumlah` for asset
+quality; `saldo_rata_rata`, `nisbah`, … for profit sharing. The abbreviation "DPK" is
+not used in column or metric names, because it means both *Dalam Perhatian Khusus* and
+*Dana Pihak Ketiga*.
+
+**Account key**: built from the numbering hierarchy (top-level section → `1.` →
+`a.` → generic rows), with numbering stripped. Subtotal rows (`Total …`, `Jumlah …`)
+attach to their top-level section. This keeps keys stable when OJK inserts or
+renumbers lines, and stops repeated labels from colliding.
+
+### 5.3 Pipeline state: DynamoDB `bprs_<env>_ingestion_state`
+
+| attribute | example |
+|---|---|
+| `bank_code` (partition key) | `620004` |
+| `period` (sort key) | `2024-12-31` |
+| `status` | `loaded` / `partial` / `no_data` / `failed` / `unavailable` |
+| `attempts` | `1` (attempts in a row with the current status) |
+| `last_attempt_at` | ISO timestamp |
+| `reports` | per-report status, byte size, `content_hash` |
+| `rows_loaded` | `412` |
+| `reason` | why a unit is `unavailable`, or the last error |
+
+Two extra items use `bank_code = "_pipeline"`; the planner ignores them:
+- `period = "last_run"`: the run heartbeat for the health check.
+- `period = "dbt"`: `silver_changed_at` and `dbt_built_at`. dbt is due when
+  `silver_changed_at` is later than `dbt_built_at`, or when it has never been built.
+  `silver_changed_at` is written in the same transaction as the unit's state, and
+  `dbt_built_at` is set to the *start* time of the successful build, so a change made
+  during a build is not missed.
+
+Status rules:
+- `loaded`: all core reports were parsed with rows, and every other report returned a
+  file (which may be empty).
+- `partial`: some reports loaded, but the unit does not meet the rule for `loaded`.
+- `no_data`: OJK returned no report at all.
+- `failed`: an unexpected error.
+- `unavailable`: set manually when a report will never exist, e.g. the bank was not yet
+  licensed.
+
+### 5.4 Gold (dbt-athena)
+
+| model | grain | description |
+|---|---|---|
+| `stg_report_line` | line × metric | Types cast; values converted to full rupiah (×1000 for `ribuan_rupiah`, ratios untouched) |
+| `stg_bank` | bank | From the config seed |
+| `int_metric_values` | bank × quarter × metric | Key metrics picked by a seed of label patterns |
+| `int_quarterly_profit` | bank × quarter | Standalone-quarter profit; only needed if `laba_rugi` is cumulative (§2.3) |
+| `dim_bank` | bank | code, name, active flag, size group |
+| `dim_period` | quarter | year, quarter, quarter end date, label |
+| `dim_account` | report × account_key | latest label, display order, parent |
+| `fct_report_line` | line × metric | Full detail for drill-down |
+| `fct_bank_quarter_metrics` | bank × quarter | total aset, dana pihak ketiga, pembiayaan, laba bersih, KPMM, NPF gross/net, ROA, BOPO, FDR, cash ratio + QoQ/YoY growth and peer rank |
+
+Key metrics are defined in a seed `metric_definitions.csv`
+(`metric, report_code, metric_column, label_regex`), so they are matched by label
+pattern (robust to OJK typos such as "Non Perfoming Financing") and can be changed
+without code changes.
+
+Peer rank compares banks within the same size group, and is only shown from Phase 6,
+when there are enough banks for it to mean something.
+
+---
+
+## 6. Data quality
+
+dbt tests, run whenever silver has changed since the last successful build, and in CI:
+
+- **Schema**: unique / not_null on keys; accepted values for `report_code`, `metric`,
+  `unit`.
+- **Balance sheet**: `Total Aset` equals the liabilities and equity total (its label
+  varies, §2.3) for every bank and quarter.
+- **Asset quality**: the five quality classes add up to `jumlah` for every account.
+- **Metric definitions**: each definition matches exactly one line per bank-quarter
+  whose source report was loaded, which catches OJK renaming a line.
+- **Ranges**: ratios within reasonable bounds (e.g. NPF between 0 and 100%).
+- **Identity**: the bank name in the report header matches the configured bank.
+
+The two sum tests allow a small rounding tolerance, because values before Dec 2024 are
+reported in thousands. The tolerance is set and documented in Phase 2.
+
+**Freshness** is not a dbt test: dbt is skipped when nothing changed, which is exactly
+when data goes stale. The health check covers it instead (§7.5).
+
+Parser unit tests (pytest) use real OJK `.xlsx` fixtures from before and after the
+Dec 2024 unit change.
+
+---
+
+## 7. Infrastructure, security and operations
+
+### 7.1 Terraform-managed resources
+S3 bucket (versioning, SSE, public access block, lifecycle rules) · Glue databases and
+the silver table (partition projection) · Athena workgroups + results bucket ·
+DynamoDB table · EC2 instance, security group (no inbound ports), IAM instance role ·
+EventBridge Scheduler (daily start, backup stop, health check) · health-check Lambda ·
+IAM role for GitHub OIDC · read-only IAM user for the dashboard · AWS Budget alerts.
+
+### 7.2 Security
+- No root-account usage after setup; MFA on root; daily work through a federated login
+  (`aws login`), without access keys.
+- EC2 uses an instance role, GitHub Actions uses OIDC: no long-lived keys in code or CI.
+- **Exception**: Streamlit Community Cloud uses a read-only IAM access key, stored in
+  Streamlit secrets, limited to the dashboard's Athena workgroup, its results location
+  and gold, and rotated every 90 days.
+- No inbound ports: the Airflow UI is reached through SSM Session Manager port
+  forwarding.
+- Secrets (Telegram token, etc.) in SSM Parameter Store.
+- Least-privilege IAM policies per role (pipeline, health check, CI, dashboard).
+
+### 7.3 Environments
+| | dev | prod |
+|---|---|---|
+| Runs on | Laptop (CLI, later Docker Compose) | EC2 |
+| AWS resources | `dev/` prefix, `bprs_dev_*` databases/tables | `prod/` prefix, `bprs_prod_*` |
+| Deploys | Manual | Only via CI/CD from `main` |
+| Exists from | Phase 1 | Phase 5 |
+
+Athena has no local equivalent, so dev uses real AWS resources (cost: cents).
+
+The public dashboard reads dev until Phase 5, then switches to prod. Bronze files and
+state are copied from dev to prod at that point, so OJK is not asked for them again.
+
+### 7.4 CI/CD (GitHub Actions)
+- **Pull request**: ruff, pytest, `terraform fmt/validate/plan`, `dbt parse`.
+- **Merge to `main`**: `dbt build` on dev, then `terraform apply`, then write the
+  released commit SHA to SSM Parameter Store.
+- **Deployment**: the instance is off most of the day, so it is not deployed to
+  directly. At each boot it reads the released SHA, checks out that version and starts
+  Docker Compose. A merge is therefore live on the next run.
+
+Until Phase 5, CI only runs the checks that exist so far, starting with ruff and pytest.
+
+### 7.5 Monitoring and alerting
+- Airflow task failure → Telegram message.
+- **Health check outside the instance**: a small Lambda runs every morning after the
+  backup stop and sends a Telegram message if the last run heartbeat is missing or too
+  old, the instance is still running, or the newest loaded quarter is older than
+  expected.
+- Logs shipped to CloudWatch. Cost watched by AWS Budgets.
+
+---
+
+## 8. Cost estimate (rough, check current AWS pricing)
+
+| Item | Estimate / month |
+|---|---|
+| EC2 ARM ~4 GB, ~1 h/day + EBS | ~ $2–5 |
+| S3 (MBs to a few hundred MB) | < $0.10 |
+| Athena (MB-scale scans, $5/TB) | < $0.10 |
+| DynamoDB, Glue Catalog, EventBridge, Lambda | ~ $0 (free tiers) |
+| Streamlit Community Cloud, GitHub Actions | $0 |
+| **Total** | **~ $3–6**, possibly $0 at first with new-account credits |
+
+Guardrails: Budget alerts at $5 and $10; Athena workgroup scan limit; the instance
+stops itself after each run, with a scheduled backup stop.
+
+---
+
+## 9. Repository layout
+
+```
+bprs-data-platform/
+├─ infra/terraform/      # AWS infrastructure
+├─ src/bprs/             # extract, parse, planner, storage (local | s3), health check, cli
+├─ airflow/dags/         # bprs_daily.py
+├─ dbt/                  # dbt-athena project: models, seeds, tests
+├─ dashboard/            # Streamlit app
+├─ config/pipeline.yml   # bank list and batch settings
+├─ tests/                # pytest + real xlsx fixtures
+├─ docker-compose.yml, Dockerfile
+├─ .github/workflows/
+└─ docs/                 # design.md, architecture diagram
+```
+
+---
+
+## 10. Delivery plan
+
+The project is built in vertical slices: one bank and one quarter go all the way to a
+live dashboard first, then the scope widens.
+
+Rule: a phase starts only when every "Done when" item of the previous one is met.
+
+### Phase 0: AWS setup and OJK access test (go / no-go)
+- Account security, budget alerts, AWS CLI login (`aws login`)
+- Run both OJK requests (render + export) from a temporary EC2 instance
+- Download the same report twice and compare the file hashes
+
+**Done when**
+- [x] A valid `.xlsx` for bank 620004, 2023-Q3 was downloaded (from a laptop; **AWS is
+      blocked**, §2.3)
+- [x] The bank name in its header matches the request
+- [x] The region and the hash result are in the decision log
+- [x] The temporary instances are terminated
+
+**Result (2026-12-27):** the fallback applies. Extraction runs on a laptop and uploads to
+S3; everything after bronze stays the same.
+
+### Phase 1: One bank, one quarter, live dashboard
+Scope: bank 620004, 2023-Q3, three reports (`posisi_keuangan`, `laba_rugi`, `rasio`)
+- Extract and parse through the CLI, run from the laptop
+- Minimal Terraform: S3, Glue, Athena, read-only dashboard access
+- Small dbt project: staging (including `ribuan_rupiah` → rupiah) and
+  `fct_bank_quarter_metrics`
+- Streamlit page with KPI cards; ruff and pytest in GitHub Actions
+
+**Done when**
+- [ ] The dashboard has a public URL and reads from gold
+- [ ] Every KPI matches the source `.xlsx` after unit conversion
+- [ ] The dashboard clearly shows which quarter the figures belong to
+- [ ] Rerunning the pipeline creates no duplicates
+
+### Phase 2: Correct data
+Scope: 3 banks, 2024-Q3 to 2025-Q2 (covers the unit change and a year boundary),
+all 9 reports (8 parsed, `info_lainnya` stored raw)
+- Account keys, all marts, data quality tests
+- Check whether `laba_rugi` is cumulative; derive standalone quarters if so
+
+**Done when**
+- [ ] All dbt tests pass, with a documented rounding tolerance
+- [ ] There is no ×1000 jump at Dec 2024
+- [ ] The dashboard shows a correct QoQ trend
+
+### Phase 3: Planner and full history
+- DynamoDB state, planner, retry rules, recheck of recent quarters
+- Backfill 620004 first; add the other two banks only after it passes
+
+**Done when**
+- [ ] 620004: every eligible quarter since 2020-Q1 is loaded or has a recorded reason,
+      and all dbt tests pass
+- [ ] The same is true for the other two banks
+- [ ] An interrupted backfill resumes without repeating loaded work
+- [ ] The dashboard shows the full history with YoY growth
+
+### Phase 4: Airflow (local Docker)
+- DAG that only calls functions from the `bprs` package
+
+**Done when**
+- [ ] The DAG runs end to end against AWS dev
+- [ ] Success, failure and nothing-due runs all reach the final task
+- [ ] A failed task, including a single failed unit, still marks the whole run as failed
+- [ ] After a failed dbt build, the next run builds again even if no unit is due
+- [ ] A run killed midway repeats only the units that were in progress
+
+### Phase 5: Production
+- EC2, daily schedule, backup stop, Telegram alerts, health-check Lambda
+- Deployment via GitHub OIDC that works while the instance is off
+- Copy bronze and state to prod; switch the dashboard to prod
+
+**Done when**
+- [ ] It has run unattended for 7 days
+- [ ] A forced failure sends an alert and the instance still stops
+- [ ] A day without a run triggers the health-check alert
+- [ ] A merge to `main` is live on the next run
+
+### Phase 6: More banks and documentation
+- 20+ banks, peer groups by size, README, architecture diagram
+
+**Done when**
+- [ ] Peer ranking compares banks of similar size
+- [ ] The README links the live dashboard and explains the main trade-offs
+
+---
+
+## 11. Risks and open questions
+
+| Risk / question | Mitigation |
+|---|---|
+| OJK does not answer AWS (confirmed in Phase 0) | Extraction runs on a laptop; the planner catches up on days it was off |
+| OJK changes the template or labels | Label-pattern seed + "exactly one match" tests surface it immediately; bronze lets us re-parse |
+| Wrong bank name returns nothing silently | A `validate-bank` CLI command checks one report before a bank is added; header-identity test |
+| Banks correct reports after publication | Monthly recheck of the latest 4 quarters; older corrections are not detected |
+| Bad data reaches the dashboard before a test on the final table fails | Accepted for v1: tests on staging stop later models, and failures send an alert |
+| Airflow needs ~4 GB RAM | ARM instance with 4 GB; try a 2 GB free-tier instance with a lean config first |
+| Instance stopped while someone uses the Airflow UI | Manual runs can disable the stop step; the backup stop applies at 05:45 WIB regardless |
+| No spend limit on the AWS account | Budget emails at $5 and $10 across all accounts, before credits; they warn but do not stop spending |
+
+---
+
+## 12. Decision log
+
+| # | Decision | Alternatives considered | Reason |
+|---|---|---|---|
+| 1 | Separate repo; keep the desktop tool unchanged | Subfolder in the old repo | Cleaner portfolio piece, independent lifecycle |
+| 2 | Start at 2020-Q1 | Full history from 2017 | Single template (BPS-901), simpler parser |
+| 3 | Up to 30 bank-quarters per run | One quarter per day; full backfill in one run | Still polite to OJK; 3-run backfill for the starting banks |
+| 4 | State-driven planner | Date-based catchup in Airflow | Self-healing after failures; new banks backfill automatically |
+| 5 | Airflow 3 on self-managed EC2 | MWAA, GitHub Actions cron | Industry-standard orchestrator without the managed-service cost. A cron job could handle this volume; Airflow is also chosen to demonstrate it |
+| 6 | S3 + Glue + Athena as the warehouse | Postgres (EC2/RDS), DuckDB | Serverless, near-zero cost, strong AWS DE skill set. DuckDB could handle this volume; the AWS stack is also chosen to demonstrate it |
+| 7 | DynamoDB for pipeline state | Postgres table, S3 manifest | No warehouse database to host; near-zero cost |
+| 8 | Store values as reported; normalise units in dbt | Normalise in the scraper | Bronze/silver stay faithful to the source; logic is visible and tested in SQL |
+| 9 | Streamlit dashboard | Metabase, QuickSight | Code-first, free hosting, shows engineering skill |
+| 10 | Terraform + GitHub OIDC; one read-only dashboard key | Console clicks, access keys everywhere | Reproducible; the single exception is documented (§7.2) |
+| 11 | Hash cell values, not files (confirmed, §2.3) | File sha256 | Exported `.xlsx` files may contain timestamps, causing false changes |
+| 12 | Vertical slices with an early live dashboard | Building layer by layer | Proves the whole path early; always something to show |
+| 13 | Health check in a Lambda outside the instance | dbt freshness test, Airflow alert only | Still works when the instance never starts or dbt is skipped |
+| 14 | Instance pulls the released version at boot | SSM command from CI | The instance is off most of the day, so CI cannot reach it |
+| 15 | `watcher` task decides the run result | Rely on the final task's status | Later tasks run after failures by design, so their success would hide a failed unit |
+| 16 | dbt runs when silver is newer than the last successful build | Run only if a unit changed in this run; run every day | A failed build is retried automatically, and idle days still cost nothing |
+| 17 | Write state per unit | One state update at the end of the run | An interrupted run keeps its finished work, and OJK is not asked for it again |
+| 18 | Extract on a laptop, upload to S3 | Another AWS region, a proxy | OJK answers neither Stockholm nor Jakarta; its block is respected, not bypassed |
+| 19 | AWS region `eu-north-1` (Stockholm) | `ap-southeast-3` (Jakarta) | Region assigned to the account; Jakarta has no advantage once extraction is off AWS |
