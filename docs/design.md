@@ -273,6 +273,7 @@ retry_after_days: 7
 no_data_weekly_attempts: 8
 slow_retry_days: 30        # no_data after the weekly attempts, and rechecks
 recheck_quarters: 4
+reminder_after_days: 7     # retries and rechecks; new quarters are reported at once
 http: {request_delay_seconds: 1.0, timeout_seconds: 60, retries: 3}
 banks:
   - {code: "620004", name: "PT Bank Perekonomian Rakyat Syariah Amanah Ummah"}
@@ -630,6 +631,8 @@ reports are due, and an alarm on AWS watches GitHub. No server.
    *Done 2026-12-28: runs daily at 01:17 UTC. A build of both databases takes 2 minutes.*
 4. **Reminder**: a GitHub issue when a new quarter is due, or when a retry or recheck has
    been waiting for 7 days. One issue at a time; it closes by itself.
+   *Done 2026-12-28: opened, updated and closed a test issue. It can be tried out with a
+   pretend date (Actions → Checks and build → Run workflow).*
 5. **Alarm**: the job sends a heartbeat to CloudWatch; 3 days without one sends an email.
    The email address is entered in the AWS console, not in the code, because the repository
    is public.

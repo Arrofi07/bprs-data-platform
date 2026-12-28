@@ -86,7 +86,7 @@ jobs:
           number=$(gh issue list --label reports-due --state open --limit 1 --json number --jq '.[0].number // empty')
           if ! grep -q '[^[:space:]]' issue.md; then
             if [ -z "$number" ]; then echo "Nothing is due"; exit 0; fi
-            gh issue close "$number" --comment "Everything is loaded."
+            gh issue close "$number" --comment "Nothing is waiting to be loaded any more."
           elif [ -n "$number" ]; then
             gh issue edit "$number" --body-file issue.md
           else
