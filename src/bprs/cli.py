@@ -2,17 +2,20 @@
 
 bprs fetch --bank 620004 --name "PT Bank ..." --period 2023-09
 bprs parse --bank 620004 --period 2023-09
+
+Files go to the local `data` folder, or to S3 with --data s3://<bucket>/dev.
 """
 
 import argparse
 import calendar
-import csv
-from dataclasses import asdict, fields
-from datetime import date
+from dataclasses import asdict
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 from bprs.extract import REPORT_TYPES, fetch_report, new_session
-from bprs.parse import COLUMNS, ReportLine, parse_report
+from bprs.parse import COLUMNS, parse_report
+from bprs.silver import SilverRow, to_csv, to_parquet
+from bprs.storage import open_storage
 
 
 def quarter_end(text: str) -> date:
@@ -25,13 +28,12 @@ def quarter_end(text: str) -> date:
         raise argparse.ArgumentTypeError("use YYYY-MM with month 03, 06, 09 or 12") from None
 
 
-def unit_folder(root: str, layer: str, period: date, bank: str) -> Path:
-    return Path(root) / layer / f"period={period}" / f"bank={bank}"
+def unit_key(layer: str, period: date, bank: str, file: str) -> str:
+    return f"{layer}/period={period}/bank={bank}/{file}"
 
 
 def fetch(args: argparse.Namespace) -> None:
-    folder = unit_folder(args.data, "bronze/ojk_bprs", args.period, args.bank)
-    folder.mkdir(parents=True, exist_ok=True)
+    storage = open_storage(args.data)
     session = new_session()
     for report in args.report or REPORT_TYPES:
         content = fetch_report(
@@ -40,37 +42,41 @@ def fetch(args: argparse.Namespace) -> None:
         if content is None:
             print(f"{report:16} no report")
             continue
-        path = folder / f"{report}.xlsx"
-        path.write_bytes(content)
-        print(f"{report:16} {len(content):>7,} bytes  {path}")
+        key = unit_key("bronze/ojk_bprs", args.period, args.bank, f"{report}.xlsx")
+        storage.write(key, content)
+        print(f"{report:16} {len(content):>7,} bytes  {storage.path(key)}")
 
 
 def parse(args: argparse.Namespace) -> None:
-    source = unit_folder(args.data, "bronze/ojk_bprs", args.period, args.bank)
-    lines: list[ReportLine] = []
+    storage = open_storage(args.data)
+    now = datetime.now(UTC).replace(tzinfo=None)
+    rows: list[SilverRow] = []
     for report in COLUMNS:
-        path = source / f"{report}.xlsx"
-        if not path.exists():
-            raise SystemExit(f"{path} not found: run `bprs fetch` first")
-        found = parse_report(path.read_bytes(), report, args.bank, args.period)
-        print(f"{report:16} {len(found):>3} rows")
-        lines += found
+        key = unit_key("bronze/ojk_bprs", args.period, args.bank, f"{report}.xlsx")
+        try:
+            content = storage.read(key)
+        except FileNotFoundError:
+            raise SystemExit(f"{storage.path(key)} not found: run `bprs fetch` first") from None
+        lines = parse_report(content, report, args.bank, args.period)
+        print(f"{report:16} {len(lines):>3} rows")
+        rows += [
+            SilverRow(**asdict(line), source_file=storage.path(key), ingested_at=now)
+            for line in lines
+        ]
 
-    folder = unit_folder(args.data, "silver/report_line", args.period, args.bank)
-    folder.mkdir(parents=True, exist_ok=True)
-    target = folder / "data.csv"
-    with target.open("w", newline="", encoding="utf-8") as file:
-        writer = csv.DictWriter(file, [f.name for f in fields(ReportLine)])
-        writer.writeheader()
-        writer.writerows(asdict(line) for line in lines)
-    print(f"{'total':16} {len(lines):>3} rows  {target}")
+    key = unit_key("silver/report_line", args.period, args.bank, "data.parquet")
+    storage.write(key, to_parquet(rows))
+    print(f"{'total':16} {len(rows):>3} rows  {storage.path(key)}")
+    if args.csv:
+        Path(args.csv).write_text(to_csv(rows), encoding="utf-8", newline="")
+        print(f"{'csv copy':16} {args.csv}")
 
 
 def main() -> None:
     shared = argparse.ArgumentParser(add_help=False)
     shared.add_argument("--bank", required=True, help="OJK bank code, e.g. 620004")
     shared.add_argument("--period", required=True, type=quarter_end, help="quarter, e.g. 2023-09")
-    shared.add_argument("--data", default="data", help="data folder")
+    shared.add_argument("--data", default="data", help="local folder or s3://<bucket>/<env>")
 
     parser = argparse.ArgumentParser(prog="bprs")
     commands = parser.add_subparsers(required=True)
@@ -79,6 +85,7 @@ def main() -> None:
     cmd.add_argument("--report", action="append", choices=REPORT_TYPES, help="default: all")
     cmd.set_defaults(run=fetch)
     cmd = commands.add_parser("parse", parents=[shared], help="turn reports into one table")
+    cmd.add_argument("--csv", help="also save a CSV copy to this local file")
     cmd.set_defaults(run=parse)
     args = parser.parse_args()
     args.run(args)
