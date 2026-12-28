@@ -21,3 +21,35 @@ models:
         description: >
           True if published and calculated NPF gross differ by more than 1 percentage point.
           The published ratios of that quarter may be wrong, e.g. entered as decimals.
+
+  - name: fct_report_line
+    description: Every published value of every report, amounts in full rupiah
+    columns:
+      - name: bank_code
+        data_tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('dim_bank'), field: bank_code}
+      - name: period
+        data_tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('dim_period'), field: period}
+      - name: account_key
+        description: Together with report_code the key of dim_account
+
+  - name: dim_bank
+    description: One row per bank
+    columns:
+      - name: bank_code
+        data_tests: [unique, not_null]
+
+  - name: dim_period
+    description: One row per quarter, without gaps
+    columns:
+      - name: period
+        description: Last day of the quarter
+        data_tests: [unique, not_null]
+
+  - name: dim_account
+    description: One row per account and report, with its latest name, position and heading

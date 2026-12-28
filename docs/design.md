@@ -350,10 +350,10 @@ Status rules:
 | model | grain | description |
 |---|---|---|
 | `stg_report_line` | line × metric | Types cast; values converted to full rupiah (×1000 for `ribuan_rupiah`, ratios untouched) |
-| `stg_bank` | bank | From the config seed |
 | `int_metric_values` | bank × quarter × metric | Key metrics picked by a seed of label patterns |
+| `int_npf_gross` | bank × quarter | NPF gross calculated from `kualitas_aset`, compared with the published figure |
 | `int_quarterly_profit` | bank × quarter | Standalone-quarter profit; `laba_rugi` counts from January (§2.3) |
-| `dim_bank` | bank | code, name, active flag, size group |
+| `dim_bank` | bank | code, latest name, first and latest quarter loaded; size group follows in Phase 6 |
 | `dim_period` | quarter | year, quarter, quarter end date, label |
 | `dim_account` | report × account_key | latest label, display order, parent |
 | `fct_report_line` | line × metric | Full detail for drill-down |
@@ -533,7 +533,9 @@ all 9 reports (8 parsed, `info_lainnya` stored raw)
 - [x] There is no ×1000 jump at Dec 2024
 - [x] The dashboard shows a correct QoQ trend
 
-**Still open:** `dim_bank`, `dim_period`, `dim_account` and `fct_report_line`.
+**Result (2026-12-28):** done. An account that OJK renames gets a new `account_key`, so its
+history splits in two (e.g. *Dana Investasi Non Profit Sharing* became *Simpanan Mudarabah*
+in 2024-Q4). Key metrics are not affected, because they match both names.
 
 ### Phase 3: Planner and full history
 - DynamoDB state, planner, retry rules, recheck of recent quarters

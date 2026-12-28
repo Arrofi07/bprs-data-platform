@@ -9,7 +9,7 @@ OJK → laptop → S3 (Excel → Parquet) → Athena + dbt → Streamlit dashboa
 
 **Live dashboard:** https://bprs-dashboard.streamlit.app
 
-**Status:** Phase 2 of 6 in progress: three banks, with quarterly trends.
+**Status:** Phase 2 of 6 is done: three banks, with quarterly trends.
 Daily runs with Airflow come later. Plan, data model and decisions:
 [docs/design.md](docs/design.md).
 
