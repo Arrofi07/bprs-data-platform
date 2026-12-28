@@ -20,7 +20,8 @@ as is; this project rebuilds the idea as a data platform.
   **2020-Q1 onward**, automatically and incrementally.
 - Keep the source files as downloaded (bronze), a clean long-format dataset (silver),
   and modelled, tested marts (gold).
-- Run unattended every day on AWS at low cost (a few USD per month).
+- Check, build and test the data every day without anyone's help, at almost no cost. Only
+  the download is started by hand, because OJK does not answer AWS (decision 18).
 - Follow practices used in professional data teams: infrastructure as code, CI/CD,
   no long-lived credentials (one documented exception, §7.2), data quality tests,
   alerting, cost controls.
@@ -124,35 +125,28 @@ runs make no requests. Loaded files are only downloaded again by the recheck (§
 
 ## 3. Architecture
 
-```
-                       ┌──────────────── EC2 (runs ~1 h/day) ─────────────────────┐
-EventBridge Scheduler ─►  boot: check out released version, start Docker Compose   │
-  start 01:45 WIB      │  Airflow 3 (LocalExecutor)                                │
-  backup stop 05:45    │   sync → plan → (extract → to_parquet → record)[unit]     │
-                       │   → dbt build → heartbeat → watcher → stop instance       │
-                       └─────────┬─────────────────────────────────────────────────┘
-                                 │ IAM instance role (no access keys)
-   OJK CFS ──► S3 bronze/   raw .xlsx, as downloaded
-               S3 silver/   Parquet, long format, partitioned by period / bank
-               S3 gold/     dbt-athena marts
-                     │
-              Glue Data Catalog + Athena  ◄── Streamlit dashboard (read-only IAM)
-
-   DynamoDB      ingestion state (drives the planner) + run heartbeat
-   Lambda        daily health check outside the instance (heartbeat, freshness)
-   CloudWatch    logs · Telegram: failure alerts · AWS Budgets: cost alerts
-   Terraform     all infrastructure · GitHub Actions: CI/CD via OIDC
-```
-
-**Extraction runs on a laptop, not on AWS** (decision 18), because OJK does not answer
-AWS addresses. The diagram above still shows it on EC2; it is redrawn in Phase 5. The work
-is split into two halves that meet in S3 and DynamoDB (§4.3):
+This is the target after Phase 5. Until then `bprs_transform` runs on the laptop too.
 
 ```
-LAPTOP: bprs_extract                          LAPTOP in Phase 4, AWS from Phase 5: bprs_transform
-  plan → download → parse → silver  ── S3 ──►  is silver newer than gold? → dbt build → gold
-                       └─ silver_changed_at ── DynamoDB ──► ┘
+LAPTOP, started by hand after a reminder        GITHUB ACTIONS, every day and after a merge
+┌────────────────────────────────────┐         ┌───────────────────────────────────────────┐
+│ Airflow 3 in Docker: bprs_extract  │         │ is gold up to date? if not:               │
+│   plan → load_unit [per unit]      │         │   dbt build in a test database            │
+│   OJK → .xlsx → Parquet            │         │   → only if all tests pass: live gold     │
+└───────┬────────────────────┬───────┘         │ is a report due? → reminder (GitHub issue)│
+        │ files              │ state           │ heartbeat                                 │
+        ▼                    ▼                 └──────┬──────────────────────┬─────────────┘
+   S3 bronze/, silver/   DynamoDB ◄───────────────────┘ (OIDC, no stored key)│
+        │                                             ▼                      ▼
+        └── Glue Data Catalog + Athena ──► S3 gold/   CloudWatch alarm → email if the
+                                              │       heartbeat stops
+                                              ▼
+                              Streamlit dashboard (read-only IAM)
 ```
+
+**Extraction runs on a laptop, not on AWS** (decision 18). The two halves never talk to each
+other directly: they meet in S3 and DynamoDB (§4.3), so either side can be off without
+losing work.
 
 A **unit** is one (bank, quarter). It is the unit of work everywhere in the pipeline.
 
@@ -160,14 +154,14 @@ A **unit** is one (bank, quarter). It is the unit of work everywhere in the pipe
 
 | Layer | Technology | Notes |
 |---|---|---|
-| Orchestration | Apache Airflow 3 (LocalExecutor) in Docker Compose | Airflow's own metadata DB is a Postgres container on the instance |
-| Compute | EC2 (ARM, ~4 GB RAM) | Started by EventBridge Scheduler, stops itself after the run; a second schedule stops it if that fails |
+| Orchestration, laptop | Apache Airflow 3 (LocalExecutor) in Docker Compose | Loads the reports; its metadata DB is a Postgres container |
+| Orchestration, cloud | GitHub Actions | Daily schedule: dbt, reminder, heartbeat |
 | Data lake | S3 | bronze / silver / gold prefixes, versioning and encryption on, public access blocked |
 | Catalog | AWS Glue Data Catalog | partition projection on silver, so no crawlers or `MSCK REPAIR` |
 | Query engine | Amazon Athena | dedicated workgroups with a bytes-scanned limit |
 | Transformation | dbt-core + dbt-athena | staging → intermediate → marts, plus tests |
 | Pipeline state | DynamoDB (on-demand) | small table |
-| Health check | Lambda + EventBridge Scheduler | runs even when the instance never started |
+| Health check | CloudWatch alarm + SNS email | independent of GitHub: reacts when the heartbeat stops |
 | Serving | Streamlit (Community Cloud) | read-only IAM user scoped to Athena + gold |
 | IaC | Terraform (state in S3) | everything except the account bootstrap |
 | CI/CD | GitHub Actions + OIDC | no AWS keys stored in GitHub |
@@ -193,9 +187,8 @@ eligible around 1 March 2027.
 | The other two starting banks | 54 | 2 |
 | About 17 more banks | 459 | 16 |
 
-The first backfills are started by hand from the CLI. The daily schedule begins in
-production (Phase 5) and has no end date: most days nothing is due, and new quarters,
-retries and rechecks are picked up when they are.
+Loading is always started by hand. From Phase 5, a daily check on GitHub reminds us when
+something is due; most days nothing is.
 
 ### 4.2 Planner (state-driven, not date-driven)
 The plan is computed from the state table, not from the run date:
@@ -267,7 +260,9 @@ Rules:
 - `max_active_runs=1` and `catchup=False` for both DAGs. `bprs run` must not be started by
   hand while `bprs_extract` is running.
 
-Phase 5 adds the daily schedule, Telegram alerts and the task that stops the instance.
+From Phase 5, GitHub Actions does the work of `bprs_transform`, and `bprs_extract` no longer
+starts it, so that only one place builds gold. The DAG stays: it can be started by hand, and
+it is what a server would run if we add one later (decision 26).
 
 ### 4.4 Configuration (`config/pipeline.yml`)
 ```yaml
@@ -297,7 +292,7 @@ s3://<bucket>/<env>/bronze/ojk_bprs/period=2020-03-31/bank=620004/posisi_keuanga
 s3://<bucket>/<env>/silver/report_line/period=2020-03-31/bank=620004/data.parquet
 s3://<bucket>/<env>/gold/...                         (managed by dbt-athena)
 ```
-`<env>` is `dev` or `prod`. Glue databases: `bprs_<env>_silver`, `bprs_<env>_gold`.
+`<env>` is `dev`; there is no separate `prod` (§7.3). Glue databases: `bprs_<env>_silver`, `bprs_<env>_gold`.
 
 Partition projection uses `enum` lists for both period and bank. Terraform generates
 them from `config/pipeline.yml`, so a new bank becomes queryable with the same merge
@@ -413,54 +408,59 @@ Dec 2024 unit change.
 ## 7. Infrastructure, security and operations
 
 ### 7.1 Terraform-managed resources
-S3 bucket (versioning, SSE, public access block, lifecycle rules) · Glue databases and
-the silver table (partition projection) · Athena workgroups + results bucket ·
-DynamoDB table · EC2 instance, security group (no inbound ports), IAM instance role ·
-EventBridge Scheduler (daily start, backup stop, health check) · health-check Lambda ·
-IAM role for GitHub OIDC · read-only IAM user for the dashboard · AWS Budget alerts.
+
+S3 buckets (versioning, encryption, public access block, lifecycle rules) · Glue databases
+and the silver table (partition projection) · Athena workgroups · DynamoDB table · read-only
+IAM user for the dashboard.
+
+Added in Phase 5: OIDC provider and IAM role for GitHub · CloudWatch alarm and SNS topic ·
+Terraform state in S3.
+
+`terraform apply` stays a manual step on the laptop. Doing it from GitHub would need a role
+that may change almost everything in the account, from a public repository.
 
 ### 7.2 Security
 - No root-account usage after setup; MFA on root; daily work through a federated login
   (`aws login`), without access keys.
-- EC2 uses an instance role, GitHub Actions uses OIDC: no long-lived keys in code or CI.
+- **GitHub uses OIDC**: it gets AWS access for one job at a time and stores no key. AWS
+  accepts only jobs of this repository on `main`, so pull requests from strangers get nothing.
+- The GitHub role may read silver and the state, run queries in one workgroup, write the live
+  and test gold tables, and update only the `_pipeline` items. It cannot change bronze,
+  silver or the state of a bank-quarter.
 - **Exception**: Streamlit Community Cloud uses a read-only IAM access key, stored in
   Streamlit secrets, limited to the dashboard's Athena workgroup, its results location
   and gold, and rotated every 90 days.
-- No inbound ports: the Airflow UI is reached through SSM Session Manager port
-  forwarding.
-- Secrets (Telegram token, etc.) in SSM Parameter Store.
-- Least-privilege IAM policies per role (pipeline, health check, CI, dashboard).
+- The Airflow page is only reachable from the laptop itself.
 
 ### 7.3 Environments
-| | dev | prod |
+There is one set of data, named `dev`. A second copy for production would protect mainly
+against a bad dbt change, and that is covered by a test database:
+
+| | Live | Test |
 |---|---|---|
-| Runs on | Laptop (CLI, later Docker Compose) | EC2 |
-| AWS resources | `dev/` prefix, `bprs_dev_*` databases/tables | `prod/` prefix, `bprs_prod_*` |
-| Deploys | Manual | Only via CI/CD from `main` |
-| Exists from | Phase 1 | Phase 5 |
+| dbt target | `dev` → `bprs_dev_gold` | `test` → `bprs_test_gold` |
+| Read by | the public dashboard | nobody |
+| Built | after the test build passed | first, from the same silver |
 
-Athena has no local equivalent, so dev uses real AWS resources (cost: cents).
-
-The public dashboard reads dev until Phase 5, then switches to prod. Bronze files and
-state are copied from dev to prod at that point, so OJK is not asked for them again.
+Athena has no local equivalent, so both use real AWS resources (cost: cents).
 
 ### 7.4 CI/CD (GitHub Actions)
-- **Pull request**: ruff, pytest, `terraform fmt/validate/plan`, `dbt parse`.
-- **Merge to `main`**: `dbt build` on dev, then `terraform apply`, then write the
-  released commit SHA to SSM Parameter Store.
-- **Deployment**: the instance is off most of the day, so it is not deployed to
-  directly. At each boot it reads the released SHA, checks out that version and starts
-  Docker Compose. A merge is therefore live on the next run.
-
-Until Phase 5, CI only runs the checks that exist so far, starting with ruff and pytest.
+- **Pull request and push**: ruff, pytest. No AWS access.
+- **Push to `main`, after the checks passed**: the same job as every day. It builds if silver
+  or the `dbt/` folder has changed since the last successful build.
+- **Dashboard**: Streamlit Community Cloud updates itself from `main`.
 
 ### 7.5 Monitoring and alerting
-- Airflow task failure → Telegram message.
-- **Health check outside the instance**: a small Lambda runs every morning after the
-  backup stop and sends a Telegram message if the last run heartbeat is missing or too
-  old, the instance is still running, or the newest loaded quarter is older than
-  expected.
-- Logs shipped to CloudWatch. Cost watched by AWS Budgets.
+
+| Problem | How we notice |
+|---|---|
+| dbt or a check fails | the GitHub job turns red and GitHub sends an email; the live tables stay as they were |
+| A report is due | a GitHub issue *Reports are due* with the list; it closes by itself once they are loaded |
+| The daily job no longer runs | the CloudWatch alarm sends an email after 3 days without a heartbeat |
+| Costs rise | AWS Budgets emails at $5 and $10 |
+
+The alarm must not depend on GitHub: in public repositories GitHub switches a schedule off
+after 60 days without activity, and the reminders would stop silently.
 
 ---
 
@@ -468,15 +468,14 @@ Until Phase 5, CI only runs the checks that exist so far, starting with ruff and
 
 | Item | Estimate / month |
 |---|---|
-| EC2 ARM ~4 GB, ~1 h/day + EBS | ~ $2–5 |
 | S3 (MBs to a few hundred MB) | < $0.10 |
 | Athena (MB-scale scans, $5/TB) | < $0.10 |
-| DynamoDB, Glue Catalog, EventBridge, Lambda | ~ $0 (free tiers) |
+| DynamoDB, Glue Catalog, one CloudWatch alarm, SNS email | ~ $0 (free tiers) |
 | Streamlit Community Cloud, GitHub Actions | $0 |
-| **Total** | **~ $3–6**, possibly $0 at first with new-account credits |
+| **Total** | **under $1** |
 
-Guardrails: Budget alerts at $5 and $10; Athena workgroup scan limit; the instance
-stops itself after each run, with a scheduled backup stop.
+Guardrails: Budget alerts at $5 and $10; Athena workgroup scan limit. A server for Airflow
+would add about $3 per month (decision 26).
 
 ---
 
@@ -614,18 +613,36 @@ started again, Airflow finished the same run by itself after about 5 minutes and
 only the interrupted unit. The first item stays open until `bprs_extract` has downloaded a
 real bank-quarter into dev: 620006 2026-Q2 and 2026-Q3 are due again on 2027-01-04.
 
-### Phase 5: Production
-- Decide first: is EC2 worth it if it only runs `bprs_transform`, a few minutes per run?
-  And how does the laptop get AWS access without a daily login?
-- EC2, daily schedule, backup stop, Telegram alerts, health-check Lambda
-- Deployment via GitHub OIDC that works while the instance is off
-- Copy bronze and state to prod; switch the dashboard to prod
+### Phase 5: Production with GitHub Actions
+Scope: the laptop only downloads. GitHub builds and tests gold every day, reminds us when
+reports are due, and an alarm on AWS watches GitHub. No server.
+
+**Steps**, each shown working before the next one starts:
+1. **Move the Terraform state to S3.** It exists only on the laptop now; if it is lost,
+   Terraform no longer knows what it built.
+2. **Give GitHub access to AWS** through OIDC, with the limited role of §7.2. Prove both
+   sides: it can read silver, and it cannot write there.
+3. **Daily build**: if silver or `dbt/` has changed, build and test in `bprs_test_gold`, then
+   build `bprs_dev_gold`. `built_from` also records the version of the `dbt/` folder.
+   `bprs_extract` stops starting `bprs_transform`.
+4. **Reminder**: a GitHub issue when a new quarter is due, or when a retry or recheck has
+   been waiting for 7 days. One issue at a time; it closes by itself.
+5. **Alarm**: the job sends a heartbeat to CloudWatch; 3 days without one sends an email.
+   The email address is entered in the AWS console, not in the code, because the repository
+   is public.
+6. **Break it on purpose**, then let it run for 7 days.
 
 **Done when**
-- [ ] It has run unattended for 7 days
-- [ ] A forced failure sends an alert and the instance still stops
-- [ ] A day without a run triggers the health-check alert
-- [ ] A merge to `main` is live on the next run
+- [ ] The daily job has run unattended for 7 days
+- [ ] A dbt change pushed to `main` goes live by itself, and a broken one does not reach the
+      live tables
+- [ ] A forced failure sends an email
+- [ ] A due report opens a reminder, which closes after `bprs_extract` has loaded it
+- [ ] A missing heartbeat sends an email
+- [ ] GitHub stores no AWS key
+
+**Possible later:** run Airflow with `bprs_transform` on a small EC2 server, started and
+stopped every day. It would take over step 3; everything else stays the same.
 
 ### Phase 6: More banks and documentation
 - 20+ banks, peer groups by size, README, architecture diagram
@@ -644,9 +661,10 @@ real bank-quarter into dev: 620006 2026-Q2 and 2026-Q3 are due again on 2027-01-
 | OJK changes the template or labels | Label-pattern seed + "exactly one match" tests surface it immediately; bronze lets us re-parse |
 | Wrong bank name returns nothing silently | A `validate-bank` CLI command checks one report before a bank is added; header-identity test |
 | Banks correct reports after publication | Monthly recheck of the latest 4 quarters; older corrections are not detected |
-| Bad data reaches the dashboard before a test on the final table fails | Accepted for v1: tests on staging stop later models, and failures send an alert |
-| Airflow needs ~4 GB RAM | ARM instance with 4 GB; try a 2 GB free-tier instance with a lean config first |
-| Instance stopped while someone uses the Airflow UI | Manual runs can disable the stop step; the backup stop applies at 05:45 WIB regardless |
+| Bad data reaches the dashboard before a test on the final table fails | From Phase 5, dbt builds and tests everything in a test database first |
+| GitHub delays or drops a scheduled job | Harmless for quarterly data: the next day does the same work |
+| GitHub switches the schedule off after 60 days without activity | CloudWatch alarm outside GitHub; it is switched on again with one click |
+| Nobody reacts to a reminder | The issue stays open; the planner catches up whenever loading starts |
 | No spend limit on the AWS account | Budget emails at $5 and $10 across all accounts, before credits; they warn but do not stop spending |
 
 ---
@@ -659,7 +677,7 @@ real bank-quarter into dev: 620006 2026-Q2 and 2026-Q3 are due again on 2027-01-
 | 2 | Start at 2020-Q1 | Full history from 2017 | Single template (BPS-901), simpler parser |
 | 3 | Up to 30 bank-quarters per run | One quarter per day; full backfill in one run | Still polite to OJK; 3-run backfill for the starting banks |
 | 4 | State-driven planner | Date-based catchup in Airflow | Self-healing after failures; new banks backfill automatically |
-| 5 | Airflow 3 on self-managed EC2 | MWAA, GitHub Actions cron | Industry-standard orchestrator without the managed-service cost. A cron job could handle this volume; Airflow is also chosen to demonstrate it |
+| 5 | Airflow 3 on self-managed EC2 | MWAA, GitHub Actions cron | Industry-standard orchestrator without the managed-service cost. A cron job could handle this volume; Airflow is also chosen to demonstrate it. *Replaced by 26* |
 | 6 | S3 + Glue + Athena as the warehouse | Postgres (EC2/RDS), DuckDB | Serverless, near-zero cost, strong AWS DE skill set. DuckDB could handle this volume; the AWS stack is also chosen to demonstrate it |
 | 7 | DynamoDB for pipeline state | Postgres table, S3 manifest | No warehouse database to host; near-zero cost |
 | 8 | Store values as reported; normalise units in dbt | Normalise in the scraper | Bronze/silver stay faithful to the source; logic is visible and tested in SQL |
@@ -667,8 +685,8 @@ real bank-quarter into dev: 620006 2026-Q2 and 2026-Q3 are due again on 2027-01-
 | 10 | Terraform + GitHub OIDC; one read-only dashboard key | Console clicks, access keys everywhere | Reproducible; the single exception is documented (§7.2) |
 | 11 | Hash cell values, not files (confirmed, §2.3) | File sha256 | Exported `.xlsx` files may contain timestamps, causing false changes |
 | 12 | Vertical slices with an early live dashboard | Building layer by layer | Proves the whole path early; always something to show |
-| 13 | Health check in a Lambda outside the instance | dbt freshness test, Airflow alert only | Still works when the instance never starts or dbt is skipped |
-| 14 | Instance pulls the released version at boot | SSM command from CI | The instance is off most of the day, so CI cannot reach it |
+| 13 | Health check in a Lambda outside the instance | dbt freshness test, Airflow alert only | Still works when the instance never starts or dbt is skipped. *Replaced by 27* |
+| 14 | Instance pulls the released version at boot | SSM command from CI | The instance is off most of the day, so CI cannot reach it. *Replaced by 26* |
 | 15 | `watcher` task decides the run result | Rely on the final task's status | Later tasks run after failures by design, so their success would hide a failed unit |
 | 16 | dbt runs when silver is newer than the last successful build | Run only if a unit changed in this run; run every day | A failed build is retried automatically, and idle days still cost nothing |
 | 17 | Write state per unit | One state update at the end of the run | An interrupted run keeps its finished work, and OJK is not asked for it again |
@@ -678,5 +696,9 @@ real bank-quarter into dev: 620006 2026-Q2 and 2026-Q3 are due again on 2027-01-
 | 21 | Show OJK's published FDR, not our own | Calculate it from deposits and financing | Our sums give a different ratio (about 77% against 71.96% for 2024-Q4), so OJK defines it differently |
 | 22 | Show doubtful ratios as published, with a warning | Correct them silently, hide them | The source stays visible. A quarter is marked when published NPF gross is more than 1 percentage point away from our own calculation; errors in other ratios are not detected |
 | 23 | Leave our NPF gross empty when the asset quality report covers less than 90% of financing | Calculate it anyway | An incomplete report gives a wrong figure (11% instead of 45%) and a false warning. Complete reports cover 93–100% |
-| 24 | Two DAGs that meet in S3 and DynamoDB (proposed) | One DAG; laptop hands over raw files and AWS parses them | Each half can run where it must, and either can be off. Parsing takes seconds and must succeed before a file is replaced, so moving it to AWS adds a step without a benefit |
-| 25 | Planner retries failed units, not Airflow (proposed) | Airflow task retries | Two retry systems would multiply the requests to OJK |
+| 24 | Two DAGs that meet in S3 and DynamoDB | One DAG; laptop hands over raw files and AWS parses them | Each half can run where it must, and either can be off. Parsing takes seconds and must succeed before a file is replaced, so moving it to AWS adds a step without a benefit |
+| 25 | Planner retries failed units, not Airflow | Airflow task retries | Two retry systems would multiply the requests to OJK |
+| 26 | Laptop + GitHub Actions, no server for now | Airflow on EC2, everything on the laptop | A server could only run dbt, about 1.5 minutes per build, for about $3 per month and much more maintenance. The laptop alone would remind nobody. The DAGs stay, so a server can be added later |
+| 27 | CloudWatch alarm on a missing heartbeat | Lambda health check, GitHub only | Works without any code of our own, and also when GitHub stops running the job |
+| 28 | One data environment, dbt changes tested in `bprs_test_gold` | Separate `prod` copy of all data | Protects the dashboard from a bad build with far less to maintain |
+| 29 | `terraform apply` by hand | From GitHub after a merge | It would need very broad rights in a public repository, for changes that are rare |
