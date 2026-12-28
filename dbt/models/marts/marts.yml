@@ -6,6 +6,10 @@ models:
         data_tests: [not_null]
       - name: period
         data_tests: [not_null]
+      - name: dana_pihak_ketiga_rupiah
+        description: Customer deposits, our own sum of the published accounts
+      - name: pembiayaan_rupiah
+        description: Financing, our own sum of the published accounts
       - name: laba_bersih_rupiah
         description: Net profit as published, counted from January
       - name: laba_bersih_kuartal_rupiah

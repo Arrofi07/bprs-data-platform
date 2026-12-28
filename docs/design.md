@@ -635,11 +635,14 @@ reports are due, and an alarm on AWS watches GitHub. No server.
 5. **Alarm**: the job sends a heartbeat to CloudWatch; 3 days without one sends an email.
    The email address is entered in the AWS console, not in the code, because the repository
    is public.
+   *Done 2026-12-28: alarm and test emails work.*
 6. **Break it on purpose**, then let it run for 7 days.
+   *Broken on purpose 2026-12-28: a failing dbt test stopped the build in the test database,
+   and the live tables stayed the same.*
 
 **Done when**
 - [ ] The daily job has run unattended for 7 days
-- [ ] A dbt change pushed to `main` goes live by itself, and a broken one does not reach the
+- [x] A dbt change pushed to `main` goes live by itself, and a broken one does not reach the
       live tables
 - [x] A forced failure sends an email
 - [ ] A due report opens a reminder, which closes after `bprs_extract` has loaded it
