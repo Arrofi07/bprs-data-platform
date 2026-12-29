@@ -456,7 +456,7 @@ Athena has no local equivalent, so both use real AWS resources (cost: cents).
 |---|---|
 | dbt or a check fails | the GitHub job turns red and GitHub sends an email; the live tables stay as they were |
 | A report is due | a GitHub issue *Reports are due* with the list; it closes by itself once they are loaded |
-| The daily job no longer runs | the CloudWatch alarm sends an email after 3 days without a heartbeat |
+| The daily job no longer runs | the CloudWatch alarm sends an email after about 5 days without a heartbeat |
 | Costs rise | AWS Budgets emails at $5 and $10 |
 
 The alarm must not depend on GitHub: in public repositories GitHub switches a schedule off
@@ -633,11 +633,14 @@ reports are due, and an alarm on AWS watches GitHub. No server.
    been waiting for 7 days. One issue at a time; it closes by itself.
    *Done 2026-12-28: opened, updated and closed a test issue. It can be tried out with a
    pretend date (Actions → Checks and build → Run workflow).*
-5. **Alarm**: the job sends a heartbeat to CloudWatch; 3 days without one sends an email.
+5. **Alarm**: the job sends a heartbeat to CloudWatch; about 5 days without one send an email.
    The email address is entered in the AWS console, not in the code, because the repository
    is public.
    *Done 2026-12-28: alarm and test emails work. Since 2026-12-29 only scheduled runs send the
-   heartbeat, because runs after a push would hide that the schedule has stopped.*
+   heartbeat, because runs after a push would hide that the schedule has stopped.
+   Tested the same day with a temporary alarm of 3 periods of one hour: the email came
+   after 5 hours, because CloudWatch looks further back than the 3 periods and reacts only
+   when all of that time is empty. For the real alarm that means about 5 days.*
 6. **Break it on purpose**, then let it run for 7 days.
    *Broken on purpose 2026-12-28: a failing dbt test stopped the build in the test database,
    and the live tables stayed the same.*
@@ -647,8 +650,8 @@ reports are due, and an alarm on AWS watches GitHub. No server.
 - [x] A dbt change pushed to `main` goes live by itself, and a broken one does not reach the
       live tables
 - [x] A forced failure sends an email
-- [ ] A due report opens a reminder, which closes after `bprs_extract` has loaded it
-- [ ] A missing heartbeat sends an email
+- [x] A due report opens a reminder, which closes after the report is loaded
+- [x] A missing heartbeat sends an email
 - [x] GitHub stores no AWS key
 
 **Possible later:** run Airflow with `bprs_transform` on a small EC2 server, started and

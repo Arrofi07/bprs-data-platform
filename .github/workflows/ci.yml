@@ -94,7 +94,7 @@ jobs:
             # Assigned to the owner, because GitHub then sends a notification.
             gh issue create --title "Reports are due" --body-file issue.md --label reports-due --assignee "$OWNER"
           fi
-      # Without this for 3 days, AWS sends an email (infra/terraform/alarm.tf). Only scheduled
+      # Without this for about 5 days, AWS sends an email (infra/terraform/alarm.tf). Only scheduled
       # runs count: after a push it would hide that the schedule has stopped.
       - name: Send a sign of life to AWS
         if: github.event_name == 'schedule'

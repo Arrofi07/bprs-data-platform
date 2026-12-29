@@ -8,9 +8,10 @@ resource "aws_sns_topic" "alerts" {
 
 resource "aws_cloudwatch_metric_alarm" "daily_job" {
   alarm_name        = "bprs-${local.env}-daily-job-missing"
-  alarm_description = "The daily job on GitHub has not finished for 3 days. Look at github.com/Arrofi07/bprs-data-platform/actions: if the workflow 'Checks and build' is disabled, enable it."
+  alarm_description = "The daily job on GitHub has not finished for several days. Look at github.com/Arrofi07/bprs-data-platform/actions: if the workflow 'Checks and build' is disabled, enable it."
 
   # The job sends the number 1 at its end. Days without it count as bad.
+  # CloudWatch looks back further than 3 days, so the email comes after about 5 days.
   namespace           = "BPRS"
   metric_name         = "DailyJobFinished"
   statistic           = "Sum"
