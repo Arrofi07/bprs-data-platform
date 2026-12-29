@@ -9,7 +9,10 @@ hard to see how a bank develops or to compare it with others.
 This project collects the reports of 21 banks since 2020, turns them into tested tables on AWS,
 and shows them in a public dashboard: **https://bprs-dashboard.streamlit.app**
 
-![Dashboard with key figures and trends of one bank](docs/dashboard.png)
+The dashboard also ranks each bank among banks of similar size. The published ratios follow
+different formulas, so the ranking uses one own formula for all banks.
+
+![Dashboard with key figures of one bank and its rank among large banks](docs/dashboard.png)
 
 **Built with** Python, SQL, dbt, AWS (S3, Athena, Glue, DynamoDB, CloudWatch), Terraform,
 Airflow, Docker, GitHub Actions and Streamlit.
@@ -63,6 +66,7 @@ flowchart TB
 | S3 and Athena instead of a database server | Nothing runs when nobody asks; estimated at under $1 per month | Slower queries, so the dashboard keeps its data for an hour |
 | Build in a test database first | A bad file or a bad change never reaches the dashboard | Every build runs twice |
 | GitHub Actions instead of a server for Airflow | A daily job of a few minutes does not need one | GitHub sometimes starts hours late, which is harmless for quarterly data |
+| Rank banks by our own 12-month calculation | Some banks count from January, others over 12 months, so published ratios cannot be compared fairly | The ranked figures can differ from the published ones |
 | Show impossible figures as published, with a warning | The source stays visible | Not every mistake is detected |
 
 Airflow runs in Docker on the laptop and does the same as `bprs run`, with one task per bank and
@@ -81,8 +85,8 @@ workflow with an orchestrator. All decisions with their alternatives are in
   missing, so the figures may look better than the whole sector.
 - The latest four quarters are checked again for corrections. Later changes to older reports are
   not noticed.
-- Deposits, financing, growth and one version of the problem financing ratio are own calculations
-  from the published accounts.
+- Deposits, financing, growth and the ranked ratios are own calculations from the published
+  accounts. A rank covers only the 21 banks, and a good rank does not prove that a bank is healthy.
 
 ## Run it
 

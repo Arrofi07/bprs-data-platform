@@ -60,7 +60,27 @@ RATIOS = {
 }
 OWN_RATIOS = ["roa_hitung_persen", "bopo_hitung_persen"]
 MARKS = [f"{name}_meragukan" for name in ("rasio", "roa", "bopo", "kpmm", "fdr")]
-NEW_COLUMNS = [*OWN_RATIOS, *MARKS]
+# Ranked by our own calculation: name -> (label, explanation)
+RANKED = {
+    "roa": (
+        "ROA, 12 months",
+        "Profit before tax of the last 12 months, divided by average total assets. "
+        "Higher is better.",
+    ),
+    "bopo": (
+        "BOPO, 12 months",
+        "Operating costs and the customers' share of the profit, divided by operating income "
+        "of the last 12 months. Lower is better.",
+    ),
+    "npf_gross": ("NPF gross", "Problem financing, divided by all financing. Lower is better."),
+}
+RANKS = [f"{name}_{part}" for name in RANKED for part in ("peringkat", "jumlah_bank")]
+SIZES = {
+    "small": "under Rp 75 bn",
+    "medium": "Rp 75 bn to under Rp 200 bn",
+    "large": "Rp 200 bn or more",
+}
+NEW_COLUMNS = ["size_group", *OWN_RATIOS, *MARKS, *RANKS]
 
 
 @st.cache_data(ttl=3600, show_spinner="Loading data…")
@@ -90,7 +110,7 @@ def load_metrics() -> pd.DataFrame:
     data[numbers] = data[numbers].apply(pd.to_numeric)
     # After an update this page can be newer than the tables for a few minutes
     data = data.reindex(columns=[*data.columns, *(c for c in NEW_COLUMNS if c not in data)])
-    data[OWN_RATIOS] = data[OWN_RATIOS].apply(pd.to_numeric)
+    data[OWN_RATIOS + RANKS] = data[OWN_RATIOS + RANKS].apply(pd.to_numeric)
     data[MARKS] = data[MARKS] == "true"
     return data
 
@@ -158,6 +178,59 @@ def doubts(row: pd.Series) -> str:
     return " ".join(reasons)
 
 
+def ordinal(rank: float) -> str:
+    """1 -> 1st. A size group has far fewer than 21 banks."""
+    return f"{rank:.0f}{ {1: 'st', 2: 'nd', 3: 'rd'}.get(rank, 'th') }"
+
+
+def show_ranks(row: pd.Series, banks: pd.DataFrame) -> None:
+    """Rank of the bank and a table of its size group in the same quarter."""
+    size = row["size_group"]
+    group = banks[(banks["size_group"] == size) & (banks["quarter"] == row["quarter"])]
+    st.subheader(f"Compared with other {size} banks, {row['quarter']}")
+    for column, (name, (label, explanation)) in zip(
+        st.columns(len(RANKED)), RANKED.items(), strict=True
+    ):
+        rank = row[f"{name}_peringkat"]
+        column.metric(
+            f"{label}: {percent(row[f'{name}_hitung_persen'])}",
+            "No rank" if pd.isna(rank) else f"{ordinal(rank)} of {row[f'{name}_jumlah_bank']:.0f}",
+            help=explanation,
+            border=True,
+        )
+
+    group = group.sort_values("total_aset_rupiah", ascending=False)
+    names = group["bank_name"].str.replace("PT Bank Perekonomian Rakyat Syariah ", "")
+    table = pd.DataFrame(
+        {"Bank": names.where(group["bank_name"] != row["bank_name"], "➤ " + names)}
+    )
+    middle = {"Bank": "Median of the group"}
+    table["Total assets"] = group["total_aset_rupiah"].map(rupiah)
+    middle["Total assets"] = rupiah(group["total_aset_rupiah"].median())
+    for name, (label, _) in RANKED.items():
+        values, ranks = group[f"{name}_hitung_persen"], group[f"{name}_peringkat"]
+        table[label] = [
+            percent(value) if pd.isna(rank) else f"{percent(value)} ({ordinal(rank)})"
+            for value, rank in zip(values, ranks, strict=True)
+        ]
+        middle[label] = percent(values.median())
+    for name in ("kpmm", "fdr", "cash_ratio"):
+        label, values = RATIOS[f"{name}_persen"][0], group[f"{name}_persen"]
+        doubtful = group.get(f"{name}_meragukan", pd.Series(False, index=group.index))
+        table[label] = values.map(percent) + doubtful.map({True: " ⚠️", False: ""})
+        middle[label] = percent(values[~doubtful].median())
+    st.dataframe(pd.concat([table, pd.DataFrame([middle])]), hide_index=True)
+    st.caption(
+        f"Total assets of {size} banks: {SIZES[size]} in their latest quarter. 1st is best. The "
+        f"rank covers only the {banks['bank_name'].nunique()} banks on this page, not all BPRS, "
+        "and needs at least 5 banks with a value. ROA, BOPO and NPF gross are our own "
+        "calculation with one formula for every bank, so they can differ from the published "
+        "ratios. KPMM, FDR and cash ratio are as published and have no rank, because more is "
+        "not always better. Look at the three ranks together: one-off income can lift ROA and "
+        "BOPO of a bank in trouble."
+    )
+
+
 def quarter_name(period: pd.Period) -> str:
     return f"{period.year}-Q{period.quarter}"
 
@@ -220,6 +293,8 @@ if selected["rasio_meragukan"]:
         icon="⚠️",
     )
 cards(selected, RATIOS, percent, per_row=4)
+if pd.notna(selected["size_group"]):
+    show_ranks(selected, data)
 
 st.subheader("Trend")
 charts = [

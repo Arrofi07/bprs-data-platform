@@ -38,8 +38,15 @@ OLD = {
     "bopo_meragukan": "false",
     "kpmm_meragukan": "false",
     "fdr_meragukan": "false",
+    "size_group": "large",
+    "roa_peringkat": None,
+    "roa_jumlah_bank": "1",
+    "bopo_peringkat": None,
+    "bopo_jumlah_bank": "1",
+    "npf_gross_peringkat": None,
+    "npf_gross_jumlah_bank": "1",
 }
-LATER_COLUMNS = list(OLD)[-6:]
+LATER_COLUMNS = list(OLD)[list(OLD).index("roa_hitung_persen") :]
 NEW = OLD | {
     "period": "2024-12-31",
     "quarter": "2024-Q4",
@@ -53,8 +60,8 @@ NEW = OLD | {
 }
 
 
-def open_page(state="SUCCEEDED", new=NEW, columns=tuple(OLD)):
-    rows = [columns, *([bank[name] for name in columns] for bank in (OLD, new))]
+def open_page(state="SUCCEEDED", new=NEW, columns=tuple(OLD), others=()):
+    rows = [columns, *([bank[name] for name in columns] for bank in (OLD, new, *others))]
     data = [{"Data": [{"VarCharValue": c} if c else {} for c in row]} for row in rows]
     athena = MagicMock()
     athena.get_query_execution.return_value = {"QueryExecution": {"Status": {"State": state}}}
@@ -140,3 +147,32 @@ def test_page_works_with_tables_from_before_the_update():
     columns = [name for name in OLD if name not in LATER_COLUMNS]
     page, _ = open_page(columns=columns)
     assert "0.31%" in page.warning[0].value and "ROA" not in page.warning[0].value
+    assert not any("Compared with" in header.value for header in page.subheader)
+
+
+def test_rank_and_table_of_the_same_size_group():
+    ranked = NEW | {
+        "roa_hitung_persen": "2.76",
+        "roa_peringkat": "2",
+        "roa_jumlah_bank": "5",
+        "npf_gross_peringkat": "5",
+        "npf_gross_jumlah_bank": "5",
+    }
+    other = ranked | {
+        "bank_name": "PT Bank Perekonomian Rakyat Syariah B",
+        "total_aset_rupiah": "9E11",
+        "roa_hitung_persen": "5.4",
+        "roa_peringkat": "1",
+        "fdr_persen": "1.3",
+        "fdr_meragukan": "true",
+    }
+    small = other | {"bank_name": "Small bank", "size_group": "small"}
+    earlier = other | {"bank_name": "Other quarter", "quarter": "2024-Q3"}
+    page, metrics = open_page(new=ranked, others=(other, small, earlier))
+    assert metrics["ROA, 12 months: 2.76%"] == "2nd of 5"
+    assert metrics["NPF gross: 32.65%"] == "5th of 5"
+    assert metrics["BOPO, 12 months: 75.10%"] == "No rank"
+    table = page.dataframe[0].value
+    assert list(table["Bank"]) == ["B", "➤ Bank A", "Median of the group"]
+    assert list(table["ROA, 12 months"]) == ["5.40% (1st)", "2.76% (2nd)", "4.08%"]
+    assert list(table["FDR"]) == ["1.30% ⚠️", "72.78%", "72.78%"]  # doubtful is not in the median

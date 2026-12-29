@@ -678,7 +678,8 @@ can follow. Loading stays on the laptop, building stays on GitHub.
 5. **Checks and ranking in dbt**: doubtful ratios first, then the size group in
    `dim_bank` and the ranks in `fct_bank_quarter_metrics`, all with tests.
    *Done 2026-12-29.*
-6. **Dashboard**: the rank next to each ratio, and a table of the bank's group.
+6. **Dashboard**: the bank's ranks, and a table of its group in the same quarter.
+   *Done 2026-12-29.*
 7. **README and architecture diagram.**
    *Done 2026-12-29, before steps 5 and 6. Both add something to it.*
 
@@ -756,7 +757,7 @@ total is up to Rp 10 bn too low since 2025-Q3, while the single cost lines fit t
 
 **Done when**
 - [x] About 20 banks are loaded, and a sample of their figures matches the Excel files
-- [ ] The dashboard shows a peer ranking of banks of similar size, following the rules above
+- [x] The dashboard shows a peer ranking of banks of similar size, following the rules above
 - [x] Known mistakes such as the BOPO of 620005 in 2023-Q3 have a warning and do not affect
       a rank
 - [x] The README links the live dashboard and explains the main trade-offs
