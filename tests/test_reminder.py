@@ -51,3 +51,8 @@ def test_text():
     assert reminder_text(CONFIG, []) == ""
     text = reminder_text(CONFIG, [Unit("620006", RECENT, "retry")])
     assert "try again**\n- Hasanah Mandiri: 2026-Q3\n" in text and "New quarter" not in text
+
+
+def test_only_the_first_syariah_is_cut_from_the_name():
+    text = reminder_text(CONFIG, [Unit("620137", RECENT, "new")])
+    assert "- Central Syariah Utama: 2026-Q3\n" in text

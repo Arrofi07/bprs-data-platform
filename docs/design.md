@@ -125,7 +125,7 @@ runs make no requests. Loaded files are only downloaded again by the recheck (§
 
 ## 3. Architecture
 
-This is the target after Phase 5. Until then `bprs_transform` runs on the laptop too.
+A shorter version for readers is in the [README](../README.md#architecture).
 
 ```
 LAPTOP, started by hand after a reminder        GITHUB ACTIONS, every day and after a merge
@@ -492,7 +492,7 @@ bprs-data-platform/
 ├─ tests/                # pytest + real xlsx fixtures
 ├─ docker-compose.yml, Dockerfile
 ├─ .github/workflows/
-└─ docs/                 # design.md, architecture diagram
+└─ docs/                 # design.md, list of bank sizes, picture of the dashboard
 ```
 
 ---
@@ -671,14 +671,12 @@ can follow. Loading stays on the laptop, building stays on GitHub.
    *Done 2026-12-29: 21 banks, see "Which banks".*
 4. **Load their history** in portions of 30 bank-quarters per run. One bank takes about
    30 minutes, so 17 banks take about 9 hours, spread over several days.
-   *2026-12-29: 620037 Alwadiah, 620061 Botani Bina Rahmah and 620086 Suriyah,
-   620122 Insan Mulia, 620029 Harum Hikmahnugraha, 620027 Almasoem, 620063 Gala
-   Mitra Abadi, 620080 Cilegon Mandiri and 620018 Bangun Drajat Warga are loaded.
-   8 banks are left.*
+   *Done 2026-12-29: all 21 banks, loaded with `bprs run`.*
 5. **Checks and ranking in dbt**: doubtful ratios first, then the size group in
    `dim_bank` and the ranks in `fct_bank_quarter_metrics`, all with tests.
 6. **Dashboard**: the rank next to each ratio, and a table of the bank's group.
 7. **README and architecture diagram.**
+   *Done 2026-12-29, before steps 5 and 6. Both add something to it.*
 
 **Which banks**
 
@@ -745,8 +743,8 @@ the published figures of all loaded banks. It is built before the ranking.
 - [ ] About 20 banks are loaded, and a sample of their figures matches the Excel files
 - [ ] Peer ranking compares banks of similar size, and follows the rules above
 - [ ] Known mistakes such as the BOPO of 620005 in 2023-Q3 have a warning and no rank
-- [ ] The README links the live dashboard and explains the main trade-offs
-- [ ] The README contains an architecture diagram and names the limits of the data
+- [x] The README links the live dashboard and explains the main trade-offs
+- [x] The README contains an architecture diagram and names the limits of the data
 
 ---
 

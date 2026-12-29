@@ -45,7 +45,7 @@ def reminder_text(config: Config, units: list[Unit]) -> str:
             lines.append(f"**{heading}**")
             for unit in items:
                 quarter = f"{unit.period.year}-Q{unit.period.month // 3}"
-                bank = config.banks[unit.bank_code].rsplit("Syariah ", 1)[-1]
+                bank = config.banks[unit.bank_code].split("Syariah ", 1)[-1]
                 lines.append(f"- {bank}: {quarter}")
             lines.append("")
     return "\n".join([*lines, HOW_TO])
