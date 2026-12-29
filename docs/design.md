@@ -279,8 +279,9 @@ banks:
   - {code: "620004", name: "PT Bank Perekonomian Rakyat Syariah Amanah Ummah"}
   - {code: "620002", name: "PT Bank Perekonomian Rakyat Syariah Amanah Rabbaniah"}
   - {code: "620006", name: "PT Bank Perekonomian Rakyat Syariah Hasanah Mandiri"}
+  - {code: "620005", name: "PT Bank Perekonomian Rakyat Syariah Riyal Irsyadi"}
 ```
-These three banks are the starting set; more are added in Phase 6.
+The first three banks are the starting set; more are added in Phase 6.
 
 ---
 
@@ -653,11 +654,77 @@ reports are due, and an alarm on AWS watches GitHub. No server.
 stopped every day. It would take over step 3; everything else stays the same.
 
 ### Phase 6: More banks and documentation
-- 20+ banks, peer groups by size, README, architecture diagram
+Scope: about 20 banks, a ranking among banks of similar size, and a README that a stranger
+can follow. Loading stays on the laptop, building stays on GitHub.
+
+**Steps**, each shown working before the next one starts:
+1. **Add one bank as a trial**, to see what a new bank breaks before adding many.
+   *Done 2026-12-28: 620005 Riyal Irsyadi, 27 quarters in 33 minutes, no differences from the
+   Excel files. It showed that more ratios need a check, see "Doubtful ratios" below.*
+2. **Measure the size of every bank**: one balance sheet (2026-Q2) for each of the 198 banks in
+   OJK's list. About 30 minutes, once, one request at a time. The result is a small file in the
+   repository with code, name, total assets, and whether a report exists.
+3. **Choose the banks** from that file: the size limits first, then the banks, with at least
+   6 per size group.
+4. **Load their history** in portions of 30 bank-quarters per run. One bank takes about
+   40 minutes, so 16 banks take about 11 hours, spread over several days.
+5. **Checks and ranking in dbt**: doubtful ratios first, then the size group in
+   `dim_bank` and the ranks in `fct_bank_quarter_metrics`, all with tests.
+6. **Dashboard**: the rank next to each ratio, and a table of the bank's group.
+7. **README and architecture diagram.**
+
+**Which banks**
+- A bank needs a report for 2026-Q2 and for 2020-Q1, so that it can be compared over the whole
+  period.
+- OJK's list also contains banks that no longer exist, and the site only answers "not
+  available" for them. Two examples: 620003 Hareukat lost its licence in October 2019, and
+  620001 Berkah Amal Salman was merged into Al Salaam Amal Salman (probably 620101) in 2014,
+  according to a university study.
+- Because closed banks are missing, the figures describe banks that survived, not all BPRS.
+  The dashboard and the README say so.
+
+**How banks are compared**
+- The size group follows from total assets in the bank's latest quarter: small, medium or
+  large. The limits are fixed amounts in rupiah, chosen in step 3 and kept in a dbt seed.
+- A bank keeps its latest group for all earlier quarters. Otherwise it could change group, and
+  its rank would jump although nothing happened to its business.
+- Ranked are ROA (higher is better), BOPO and NPF gross (lower is better). FDR, KPMM and cash
+  ratio are shown next to the group's median but not ranked, because more is not always better.
+- NPF gross uses our own calculation, as in the trend chart. A doubtful ratio gets no rank and
+  does not count for the others.
+- A rank is shown only when at least 5 banks of the group have a value for that quarter, and
+  always with the number of banks: "3rd of 7". It is a rank among the banks we cover, not among
+  all BPRS.
+
+**Doubtful ratios**
+
+So far only published NPF gross is checked (decision 22). Bank 620005 showed other mistakes, for
+example a BOPO of 6.23% in 2023-Q3, while its own profit and loss report gives about 92%. Such a
+value would put the bank first in the ranking. Every ratio is still shown as published, but:
+
+| Case | Shown as | Rank |
+|---|---|---|
+| Published NPF gross is far from our calculation (exists already) | doubtful | no NPF rank |
+| NPF net is higher than NPF gross | doubtful | no NPF rank |
+| Published BOPO is far from operating costs ÷ operating income in `laba_rugi` | doubtful | no BOPO rank |
+| KPMM is 0% although the balance sheet shows capital | doubtful | never ranked |
+| KPMM jumps for a single quarter (17% → 95% → 16%) | unusual, not wrong | never ranked |
+
+What counts as "far" and as a "jump" is decided in step 5, after comparing our BOPO formula with
+the published figures of all loaded banks. It is built before the ranking.
+
+**What more banks change elsewhere**
+- Rechecks: 20 banks × 4 quarters every month would be about 2 hours of downloading. Before
+  step 4 we decide whether to recheck fewer quarters.
+- The dbt test that allows up to 5 empty values of our own NPF gross becomes a share of all rows.
+- The reminder shortens only names that contain "Syariah"; it should handle "PT BPRS …" too.
 
 **Done when**
-- [ ] Peer ranking compares banks of similar size
+- [ ] About 20 banks are loaded, and a sample of their figures matches the Excel files
+- [ ] Peer ranking compares banks of similar size, and follows the rules above
+- [ ] Known mistakes such as the BOPO of 620005 in 2023-Q3 have a warning and no rank
 - [ ] The README links the live dashboard and explains the main trade-offs
+- [ ] The README contains an architecture diagram and names the limits of the data
 
 ---
 
@@ -710,3 +777,5 @@ stopped every day. It would take over step 3; everything else stays the same.
 | 27 | CloudWatch alarm on a missing heartbeat | Lambda health check, GitHub only | Works without any code of our own, and also when GitHub stops running the job |
 | 28 | One data environment, dbt changes tested in `bprs_test_gold` | Separate `prod` copy of all data | Protects the dashboard from a bad build with far less to maintain |
 | 29 | `terraform apply` by hand | From GitHub after a merge | It would need very broad rights in a public repository, for changes that are rare |
+| 30 | Fixed size limits in rupiah, group of the latest quarter for all quarters | Equal thirds; a new group every quarter | A bank's group does not change because another bank was added, and its rank does not jump when it crosses a limit |
+| 31 | Rank only ROA, BOPO and NPF gross | Rank all ratios | For the others, more is not always better: a very high KPMM or FDR can also be a bad sign |

@@ -60,6 +60,6 @@ def test_new_units_come_first_then_retries_oldest_quarter_first():
         ("620004", RECENT): UnitState("loaded", 1, NOW - timedelta(days=60)),
     }
     units = due_units(CONFIG, states, NOW)
-    assert len(units) == 3 * 27
+    assert len(units) == len(CONFIG.banks) * 27
     assert [(u.bank_code, u.period) for u in units[:2]] == [("620002", OLD), ("620006", OLD)]
     assert [u.reason for u in units[-2:]] == ["retry", "recheck"]

@@ -43,7 +43,8 @@ def test_a_new_quarter_is_mentioned_at_once():
     fine = UnitState("unavailable", 1, NOW)
     assert mentioned(fine, datetime(2027, 2, 28, 23)) == []
     units = mentioned(fine, datetime(2027, 3, 1, 1))
-    assert [(u.reason, u.period) for u in units] == [("new", date(2026, 12, 31))] * 3
+    assert {(u.reason, u.period) for u in units} == {("new", date(2026, 12, 31))}
+    assert [u.bank_code for u in units] == list(CONFIG.banks)
 
 
 def test_text():
