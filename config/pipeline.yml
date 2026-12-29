@@ -22,3 +22,6 @@ banks:
   - {code: "620002", name: "PT Bank Perekonomian Rakyat Syariah Amanah Rabbaniah"}
   - {code: "620006", name: "PT Bank Perekonomian Rakyat Syariah Hasanah Mandiri"}
   - {code: "620005", name: "PT Bank Perekonomian Rakyat Syariah Riyal Irsyadi"}
+  - {code: "620037", name: "PT Bank Perekonomian Rakyat Syariah Alwadiah"}
+  - {code: "620061", name: "PT Bank Perekonomian Rakyat Syariah Botani Bina Rahmah"}
+  - {code: "620086", name: "PT Bank Perekonomian Rakyat Syariah Suriyah"}

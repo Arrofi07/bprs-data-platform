@@ -664,16 +664,29 @@ can follow. Loading stays on the laptop, building stays on GitHub.
 2. **Measure the size of every bank**: one balance sheet (2026-Q2) for each of the 198 banks in
    OJK's list. About 30 minutes, once, one request at a time. The result is a small file in the
    repository with code, name, total assets, and whether a report exists.
+   *Done 2026-12-29: [bank_sizes.csv](bank_sizes.csv). 174 banks have a report, 24 do not.*
 3. **Choose the banks** from that file: the size limits first, then the banks, with at least
    6 per size group.
+   *Done 2026-12-29: 21 banks, see "Which banks".*
 4. **Load their history** in portions of 30 bank-quarters per run. One bank takes about
-   40 minutes, so 16 banks take about 11 hours, spread over several days.
+   30 minutes, so 17 banks take about 9 hours, spread over several days.
+   *2026-12-29: 620037 Alwadiah, 620061 Botani Bina Rahmah and 620086 Suriyah are loaded.
+   14 banks are left.*
 5. **Checks and ranking in dbt**: doubtful ratios first, then the size group in
    `dim_bank` and the ranks in `fct_bank_quarter_metrics`, all with tests.
 6. **Dashboard**: the rank next to each ratio, and a table of the bank's group.
 7. **README and architecture diagram.**
 
 **Which banks**
+
+| Group | Total assets | Banks in Indonesia (2026-Q2) | Chosen |
+|---|---|---|---|
+| Small | under Rp 75 bn | 86 | Hasanah Mandiri, Daarul Hayat, Niaga Madani, Insan Mulia, Alwadiah, Gala Mitra Abadi, Central Syariah Utama |
+| Medium | Rp 75 bn to under 200 bn | 53 | Amanah Rabbaniah, Riyal Irsyadi, Fitrah, Mitra Amal Mulia, Botani Bina Rahmah, Harum Hikmahnugraha, Cilegon Mandiri |
+| Large | Rp 200 bn or more | 35 | Amanah Ummah, Kotabumi, Bogor Tegar Beriman, Bangun Drajat Warga, Suriyah, Almasoem, Patriot Bekasi |
+
+- The 17 new banks are spread evenly by size, without looking at their results. Left out are
+  banks close to a limit, under Rp 25 bn or over Rp 720 bn.
 - A bank needs a report for 2026-Q2 and for 2020-Q1, so that it can be compared over the whole
   period.
 - OJK's list also contains banks that no longer exist, and the site only answers "not
@@ -682,6 +695,9 @@ can follow. Loading stays on the laptop, building stays on GitHub.
   according to a university study.
 - Because closed banks are missing, the figures describe banks that survived, not all BPRS.
   The dashboard and the README say so.
+
+- Botani Bina Rahmah was medium in 2026-Q2, but fell to Rp 66 bn in 2026-Q3 after a loss of
+  Rp 46 bn. It therefore counts as small: 8 small, 6 medium and 7 large banks.
 
 **How banks are compared**
 - The size group follows from total assets in the bank's latest quarter: small, medium or
@@ -707,6 +723,8 @@ value would put the bank first in the ranking. Every ratio is still shown as pub
 | Published NPF gross is far from our calculation (exists already) | doubtful | no NPF rank |
 | NPF net is higher than NPF gross | doubtful | no NPF rank |
 | Published BOPO is far from operating costs ÷ operating income in `laba_rugi` | doubtful | no BOPO rank |
+| ROA is positive although the bank made a loss, or the other way round | doubtful | no ROA rank |
+| Operating income is close to zero or negative, so BOPO says nothing (-100% or 1,189% at 620061 in 2026) | as published | no BOPO rank |
 | KPMM is 0% although the balance sheet shows capital | doubtful | never ranked |
 | KPMM jumps for a single quarter (17% → 95% → 16%) | unusual, not wrong | never ranked |
 
