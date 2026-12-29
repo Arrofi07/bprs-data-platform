@@ -1,6 +1,7 @@
 # BPRS Data Platform — Design
 
-Status: **Draft v2** · Last updated: 2026-12-28
+Status: **all phases built**; open: 7 days of unattended daily runs (Phase 5) · Last updated:
+2026-12-29
 
 An end-to-end data platform that collects quarterly published financial reports of
 Indonesian Islamic rural banks (BPRS, *Bank Perekonomian Rakyat Syariah*) from the
@@ -118,8 +119,9 @@ Verified on 2026-12-28 (3 banks, full history since 2020-Q1), all for bank 62000
 
 ### 2.4 Politeness
 A run handles at most 30 bank-quarters: 30 × 9 reports × 2 requests = **540 requests**,
-with a fixed delay between requests and bounded retries. Outside the backfill, most
-runs make no requests. Loaded files are only downloaded again by the recheck (§4.2).
+with a fixed delay between requests and bounded retries. Outside the backfill, only a new
+quarter, a retry or the monthly recheck makes requests. Loaded files are only downloaded
+again by the recheck (§4.2).
 
 ---
 
@@ -130,7 +132,7 @@ A shorter version for readers is in the [README](../README.md#architecture).
 ```
 LAPTOP, started by hand after a reminder        GITHUB ACTIONS, every day and after a merge
 ┌────────────────────────────────────┐         ┌───────────────────────────────────────────┐
-│ Airflow 3 in Docker: bprs_extract  │         │ is gold up to date? if not:               │
+│ bprs run, or Airflow: bprs_extract │         │ is gold up to date? if not:               │
 │   plan → load_unit [per unit]      │         │   dbt build in a test database            │
 │   OJK → .xlsx → Parquet            │         │   → only if all tests pass: live gold     │
 └───────┬────────────────────┬───────┘         │ is a report due? → reminder (GitHub issue)│
@@ -154,7 +156,7 @@ A **unit** is one (bank, quarter). It is the unit of work everywhere in the pipe
 
 | Layer | Technology | Notes |
 |---|---|---|
-| Orchestration, laptop | Apache Airflow 3 (LocalExecutor) in Docker Compose | Loads the reports; its metadata DB is a Postgres container |
+| Orchestration, laptop | `bprs run`, or Apache Airflow 3 (LocalExecutor) in Docker Compose | Both load the reports with the same code; Airflow's metadata DB is a Postgres container |
 | Orchestration, cloud | GitHub Actions | Daily schedule: dbt, reminder, heartbeat |
 | Data lake | S3 | bronze / silver / gold prefixes, versioning and encryption on, public access blocked |
 | Catalog | AWS Glue Data Catalog | partition projection on silver, so no crawlers or `MSCK REPAIR` |
@@ -185,10 +187,13 @@ eligible around 1 March 2027.
 |---|---|---|
 | First bank (620004), full history | 27 | 1 |
 | The other two starting banks | 54 | 2 |
-| About 17 more banks | 459 | 16 |
+| 18 more banks | 486 | at least 17 |
 
-Loading is always started by hand. From Phase 5, a daily check on GitHub reminds us when
-something is due; most days nothing is.
+The backfill of all 21 banks (567 units) was finished on 2026-12-29. From now on, a new quarter
+is 21 units (one run), and the monthly recheck 42 units (two runs, about 50 minutes).
+
+Loading is always started by hand. A daily check on GitHub reminds us when something is due;
+most days nothing is.
 
 ### 4.2 Planner (state-driven, not date-driven)
 The plan is computed from the state table, not from the run date:
@@ -221,7 +226,7 @@ Consequences:
 
 ### 4.3 Airflow DAGs and the daily job
 
-Two DAGs, because the two halves will run in different places. They never pass files or
+Two DAGs, because the two halves run in different places. They never pass files or
 messages to each other: `bprs_extract` leaves its result in S3 and DynamoDB, and
 `bprs_transform` looks there. Either side can be off without losing work.
 
@@ -279,9 +284,9 @@ banks:
   - {code: "620004", name: "PT Bank Perekonomian Rakyat Syariah Amanah Ummah"}
   - {code: "620002", name: "PT Bank Perekonomian Rakyat Syariah Amanah Rabbaniah"}
   - {code: "620006", name: "PT Bank Perekonomian Rakyat Syariah Hasanah Mandiri"}
-  - {code: "620005", name: "PT Bank Perekonomian Rakyat Syariah Riyal Irsyadi"}
+  # … 18 more, see the file
 ```
-The first three banks are the starting set; more are added in Phase 6.
+The first three banks are the starting set; the others were added in Phase 6.
 
 ---
 
@@ -365,19 +370,20 @@ Status rules:
 | `int_metric_values` | bank × quarter × metric | Key metrics picked by a seed of label patterns |
 | `int_npf_gross` | bank × quarter | NPF gross calculated from `kualitas_aset`, compared with the published figure |
 | `int_quarterly_profit` | bank × quarter | Standalone-quarter profit; `laba_rugi` counts from January (§2.3) |
-| `dim_bank` | bank | code, latest name, first and latest quarter loaded; size group follows in Phase 6 |
+| `int_own_ratios` | bank × quarter | Our own ROA and BOPO over the last 12 months, for the ranks and the warnings (Phase 6) |
+| `dim_bank` | bank | code, latest name, first and latest quarter loaded, number of quarters, size group (from the latest total assets) |
 | `dim_period` | quarter | year, quarter, quarter end date, label |
 | `dim_account` | report × account_key | latest label, display order, parent |
 | `fct_report_line` | line × metric | Full detail for drill-down |
-| `fct_bank_quarter_metrics` | bank × quarter | total aset, dana pihak ketiga, pembiayaan, laba bersih, KPMM, NPF gross/net, ROA, BOPO, FDR, cash ratio + QoQ/YoY growth and peer rank |
+| `fct_bank_quarter_metrics` | bank × quarter | total aset, dana pihak ketiga, pembiayaan, laba bersih, KPMM, NPF gross/net, ROA, BOPO, FDR, cash ratio + QoQ/YoY growth, our own ratios, a warning per doubtful ratio, size group and peer ranks |
 
 Key metrics are defined in a seed `metric_definitions.csv`
-(`metric, report_code, metric_column, label_regex`), so they are matched by label
+(`metric, report_code, section, label_regex, expected_lines, required`), so they are matched by label
 pattern (robust to OJK typos such as "Non Perfoming Financing") and can be changed
 without code changes.
 
-Peer rank compares banks within the same size group, and is only shown from Phase 6,
-when there are enough banks for it to mean something.
+Peer rank compares banks within the same size group. The limits of the groups are in the seed
+`size_groups.csv`, the rules in Phase 6.
 
 ---
 
@@ -385,16 +391,22 @@ when there are enough banks for it to mean something.
 
 dbt tests, run whenever silver has changed since the last successful build, and in CI:
 
-- **Schema**: unique / not_null on keys; accepted values for `report_code`, `metric`,
-  `unit`.
+- **Schema**: unique / not_null on keys; accepted values for `report_code` and `unit`.
 - **Balance sheet**: `Total Aset` equals the liabilities and equity total (its label
   varies, §2.3) for every bank and quarter.
 - **Asset quality**: the five quality classes add up to `jumlah` for every account.
-- **Metric definitions**: each definition matches exactly one line per bank-quarter
-  whose source report was loaded, which catches OJK renaming a line.
-- **Calculated NPF gross**: a few gaps give a warning, more than 5 an error.
-- **Ranges**: ratios within reasonable bounds (e.g. NPF between 0 and 100%).
-- **Identity**: the bank name in the report header matches the configured bank.
+- **Metric definitions**: each definition matches the expected number of lines per
+  bank-quarter, which catches OJK renaming a line.
+- **Own calculations**: NPF gross may be empty in at most 5% of all quarters; ROA and BOPO
+  only where one of the last 4 quarters is missing. The costs behind BOPO must fit the single
+  cost lines.
+- **Doubtful ratios**: an NPF outside 0–100% must be marked as doubtful, and known mistakes and
+  known correct values must be judged correctly. The list of marked quarters is a warning,
+  not an error, because OJK really published these values.
+- **Ranks**: a second calculation must give the same ranks.
+
+The parser checks the **identity** before anything reaches silver: the bank code and the quarter in
+the report header must be the ones we asked for.
 
 The two sum tests allow a small rounding tolerance, because values before Dec 2024 are
 reported in thousands. The tolerance is Rp 5,000 per check.
@@ -484,13 +496,14 @@ would add about $3 per month (decision 26).
 ```
 bprs-data-platform/
 ├─ infra/terraform/      # AWS infrastructure
-├─ src/bprs/             # extract, parse, planner, storage (local | s3), health check, cli
-├─ airflow/dags/         # bprs_daily.py
+├─ src/bprs/             # extract, parse, planner, state, storage (local | s3), transform, reminder, cli
+├─ airflow/dags/         # bprs_extract.py, bprs_transform.py
 ├─ dbt/                  # dbt-athena project: models, seeds, tests
 ├─ dashboard/            # Streamlit app
 ├─ config/pipeline.yml   # bank list and batch settings
 ├─ tests/                # pytest + real xlsx fixtures
 ├─ docker-compose.yml, Dockerfile
+├─ README.md             # for visitors: diagram, trade-offs, limits, how to run
 ├─ .github/workflows/
 └─ docs/                 # design.md, list of bank sizes, picture of the dashboard
 ```
@@ -502,7 +515,8 @@ bprs-data-platform/
 The project is built in vertical slices: one bank and one quarter go all the way to a
 live dashboard first, then the scope widens.
 
-Rule: a phase starts only when every "Done when" item of the previous one is met.
+Rule: a phase starts only when every "Done when" item of the previous one is met. One
+exception: Phase 6 was built while the 7 days of daily runs in Phase 5 were still open.
 
 ### Phase 0: AWS setup and OJK access test (go / no-go)
 - Account security, budget alerts, AWS CLI login (`aws login`)
@@ -644,6 +658,9 @@ reports are due, and an alarm on AWS watches GitHub. No server.
 6. **Break it on purpose**, then let it run for 7 days.
    *Broken on purpose 2026-12-28: a failing dbt test stopped the build in the test database,
    and the live tables stayed the same.*
+   *The first scheduled run, on 2026-12-29, came 7 hours late and failed: two tests were too
+   strict for the data of the new banks. The live tables stayed the same, and the tests were
+   corrected the same day. The 7 days therefore count from 2026-12-30.*
 
 **Done when**
 - [ ] The daily job has run unattended for 7 days
@@ -753,7 +770,8 @@ total is up to Rp 10 bn too low since 2025-Q3, while the single cost lines fit t
   the latest 2 quarters are rechecked (about 50 min). *Done 2026-12-29.*
 - The dbt test for empty values of our own NPF gross allows 5% of all quarters instead of 5
   quarters. *Done 2026-12-29.*
-- The reminder shortens only names that contain "Syariah"; it should handle "PT BPRS …" too.
+- The reminder shortens only names that contain "Syariah". All 21 banks have such a name; a
+  bank registered as "PT BPRS …" would appear with its full name, which is harmless.
 
 **Done when**
 - [x] About 20 banks are loaded, and a sample of their figures matches the Excel files
@@ -763,6 +781,11 @@ total is up to Rp 10 bn too low since 2025-Q3, while the single cost lines fit t
 - [x] The README links the live dashboard and explains the main trade-offs
 - [x] The README contains an architecture diagram and names the limits of the data
 
+**Result (2026-12-29):** 565 of 567 bank-quarters are loaded; the other two are those of 620006
+from Phase 3. 4,779 figures in the live tables were compared with the source `.xlsx` files, no
+differences. The ranks and warnings were calculated a second time outside dbt, with the same
+result.
+
 ---
 
 ## 11. Risks and open questions
@@ -771,9 +794,9 @@ total is up to Rp 10 bn too low since 2025-Q3, while the single cost lines fit t
 |---|---|
 | OJK does not answer AWS (confirmed in Phase 0) | Extraction runs on a laptop; the planner catches up on days it was off |
 | OJK changes the template or labels | Label-pattern seed + "exactly one match" tests surface it immediately; bronze lets us re-parse |
-| Wrong bank name returns nothing silently | A `validate-bank` CLI command checks one report before a bank is added; header-identity test |
+| Wrong bank name returns nothing silently | One report is downloaded with `bprs fetch` before a bank is added; the parser compares bank code and quarter in the header |
 | Banks correct reports after publication | Monthly recheck of the latest 2 quarters; older corrections are not detected |
-| Bad data reaches the dashboard before a test on the final table fails | From Phase 5, dbt builds and tests everything in a test database first |
+| Bad data reaches the dashboard before a test on the final table fails | dbt builds and tests everything in a test database first |
 | GitHub delays or drops a scheduled job | Harmless for quarterly data: the next day does the same work |
 | GitHub switches the schedule off after 60 days without activity | CloudWatch alarm outside GitHub; it is switched on again with one click |
 | Nobody reacts to a reminder | The issue stays open; the planner catches up whenever loading starts |
