@@ -25,3 +25,6 @@ banks:
   - {code: "620037", name: "PT Bank Perekonomian Rakyat Syariah Alwadiah"}
   - {code: "620061", name: "PT Bank Perekonomian Rakyat Syariah Botani Bina Rahmah"}
   - {code: "620086", name: "PT Bank Perekonomian Rakyat Syariah Suriyah"}
+  - {code: "620122", name: "PT Bank Perekonomian Rakyat Syariah Insan Mulia"}
+  - {code: "620029", name: "PT Bank Perekonomian Rakyat Syariah Harum Hikmahnugraha"}
+  - {code: "620027", name: "PT Bank Perekonomian Rakyat Syariah Almasoem"}

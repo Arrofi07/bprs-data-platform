@@ -636,7 +636,8 @@ reports are due, and an alarm on AWS watches GitHub. No server.
 5. **Alarm**: the job sends a heartbeat to CloudWatch; 3 days without one sends an email.
    The email address is entered in the AWS console, not in the code, because the repository
    is public.
-   *Done 2026-12-28: alarm and test emails work.*
+   *Done 2026-12-28: alarm and test emails work. Since 2026-12-29 only scheduled runs send the
+   heartbeat, because runs after a push would hide that the schedule has stopped.*
 6. **Break it on purpose**, then let it run for 7 days.
    *Broken on purpose 2026-12-28: a failing dbt test stopped the build in the test database,
    and the live tables stayed the same.*
@@ -670,8 +671,9 @@ can follow. Loading stays on the laptop, building stays on GitHub.
    *Done 2026-12-29: 21 banks, see "Which banks".*
 4. **Load their history** in portions of 30 bank-quarters per run. One bank takes about
    30 minutes, so 17 banks take about 9 hours, spread over several days.
-   *2026-12-29: 620037 Alwadiah, 620061 Botani Bina Rahmah and 620086 Suriyah are loaded.
-   14 banks are left.*
+   *2026-12-29: 620037 Alwadiah, 620061 Botani Bina Rahmah and 620086 Suriyah,
+   620122 Insan Mulia, 620029 Harum Hikmahnugraha and 620027 Almasoem are loaded.
+   11 banks are left.*
 5. **Checks and ranking in dbt**: doubtful ratios first, then the size group in
    `dim_bank` and the ranks in `fct_bank_quarter_metrics`, all with tests.
 6. **Dashboard**: the rank next to each ratio, and a table of the bank's group.
@@ -695,7 +697,6 @@ can follow. Loading stays on the laptop, building stays on GitHub.
   according to a university study.
 - Because closed banks are missing, the figures describe banks that survived, not all BPRS.
   The dashboard and the README say so.
-
 - Botani Bina Rahmah was medium in 2026-Q2, but fell to Rp 66 bn in 2026-Q3 after a loss of
   Rp 46 bn. It therefore counts as small: 8 small, 6 medium and 7 large banks.
 
