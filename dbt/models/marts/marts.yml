@@ -23,12 +23,13 @@ models:
       - name: npf_gross_hitung_persen
         description: Calculated from the asset quality report; empty if that is missing or incomplete
         data_tests:
-          # Single gaps come from OJK; many at once mean that our own calculation broke.
+          # Only a list of the gaps; own_npf_gross_is_rarely_empty.sql stops the build.
           - not_null:
-              config: {warn_if: ">0", error_if: ">5"}
+              config: {severity: warn}
       - name: rasio_meragukan
         description: >
-          True if published and calculated NPF gross differ by more than 1 percentage point.
+          True if published and calculated NPF gross differ by more than 1 percentage point, if
+          published NPF net is higher than NPF gross, or if either is outside 0-100%.
           The published ratios of that quarter may be wrong, e.g. entered as decimals.
 
   - name: fct_report_line

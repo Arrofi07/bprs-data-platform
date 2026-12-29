@@ -55,8 +55,13 @@ select
     current_quarter.{{ metric }} as {{ metric }}_persen
     {%- endfor %},
     npf.npf_gross_hitung as npf_gross_hitung_persen,
-    -- published NPF gross is more than 1 percentage point away from our own calculation
-    coalesce(abs(current_quarter.npf_gross - npf.npf_gross_hitung) > 1, false) as rasio_meragukan
+    -- Published NPF gross is more than 1 percentage point away from our own calculation, or
+    -- the figures are impossible: net above gross, or a share outside 0-100%. Every part is
+    -- coalesced, because older quarters have no published NPF gross.
+    coalesce(abs(current_quarter.npf_gross - npf.npf_gross_hitung) > 1, false)
+        or coalesce(current_quarter.npf_net > current_quarter.npf_gross, false)
+        or coalesce(current_quarter.npf_net not between 0 and 100, false)
+        or coalesce(current_quarter.npf_gross not between 0 and 100, false) as rasio_meragukan
 from with_previous as current_quarter
 inner join banks
     on current_quarter.bank_code = banks.bank_code

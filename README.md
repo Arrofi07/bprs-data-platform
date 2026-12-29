@@ -9,7 +9,7 @@ OJK → laptop → S3 (Excel → Parquet) → Athena + dbt → Streamlit dashboa
 
 **Live dashboard:** https://bprs-dashboard.streamlit.app
 
-**Status:** Phase 4 of 6 is done: ten banks with their full history since 2020, loaded with
+**Status:** Phase 4 of 6 is done: thirteen banks with their full history since 2020, loaded with
 Airflow. A daily job on GitHub builds and tests the tables. Plan, data model and decisions:
 [docs/design.md](docs/design.md).
 

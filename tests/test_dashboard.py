@@ -46,8 +46,8 @@ NEW = OLD | {
 }
 
 
-def open_page(state="SUCCEEDED"):
-    rows = [list(OLD), list(OLD.values()), list(NEW.values())]
+def open_page(state="SUCCEEDED", new=NEW):
+    rows = [list(OLD), list(OLD.values()), list(new.values())]
     data = [{"Data": [{"VarCharValue": c} if c else {} for c in row]} for row in rows]
     athena = MagicMock()
     athena.get_query_execution.return_value = {"QueryExecution": {"Status": {"State": state}}}
@@ -92,3 +92,16 @@ def test_doubtful_ratios_show_a_warning_and_stay_uncorrected():
     assert metrics["NPF gross, published"] == "0.31%"
     page.selectbox[1].select("2023-Q3").run()
     assert not page.warning
+
+
+def test_warning_names_an_impossible_npf_net():
+    impossible = {
+        "npf_net_persen": "965.0",
+        "npf_gross_persen": "11.34",
+        "npf_gross_hitung_persen": "11.4",
+    }
+    page, metrics = open_page(new=NEW | impossible)
+    text = page.warning[0].value
+    assert "NPF net (965.00%) is higher than NPF gross (11.34%)" in text
+    assert "asset quality report" not in text
+    assert metrics["NPF net"] == "965.00%"

@@ -116,6 +116,28 @@ def cards(row: pd.Series, metrics: dict, show, per_row: int, compare: str = "") 
             )
 
 
+def doubts(row: pd.Series) -> str:
+    """Why the ratios are doubtful. The rules are in dbt, fct_bank_quarter_metrics.sql."""
+    net, gross = row["npf_net_persen"], row["npf_gross_persen"]
+    own = row["npf_gross_hitung_persen"]
+    reasons = []
+    if abs(gross - own) > 1:
+        reasons.append(
+            f"Published NPF gross is {percent(gross)}, but the bank's own asset quality report "
+            f"gives {percent(own)}."
+        )
+    if net > gross:
+        reasons.append(
+            f"NPF net ({percent(net)}) is higher than NPF gross ({percent(gross)}), "
+            "which is not possible."
+        )
+    else:
+        for label, value in (("net", net), ("gross", gross)):
+            if value < 0 or value > 100:
+                reasons.append(f"NPF {label} is {percent(value)}, which is not possible.")
+    return " ".join(reasons)
+
+
 def quarter_name(period: pd.Period) -> str:
     return f"{period.year}-Q{period.quarter}"
 
@@ -173,10 +195,8 @@ st.subheader(f"{quarter}: figures as of {period_end.day} {period_end:%B %Y}")
 cards(selected, AMOUNTS, rupiah, per_row=5, compare=compare)
 if selected["rasio_meragukan"]:
     st.warning(
-        f"**The published ratios for this quarter may be wrong.** Published NPF gross is "
-        f"{percent(selected['npf_gross_persen'])}, but the bank's own asset quality report gives "
-        f"{percent(selected['npf_gross_hitung_persen'])}. All ratios are shown as published, "
-        "without correction.",
+        f"**The published ratios for this quarter may be wrong.** {doubts(selected)} "
+        "All ratios are shown as published, without correction.",
         icon="⚠️",
     )
 cards(selected, RATIOS, percent, per_row=4)

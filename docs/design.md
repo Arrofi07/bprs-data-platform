@@ -672,8 +672,9 @@ can follow. Loading stays on the laptop, building stays on GitHub.
 4. **Load their history** in portions of 30 bank-quarters per run. One bank takes about
    30 minutes, so 17 banks take about 9 hours, spread over several days.
    *2026-12-29: 620037 Alwadiah, 620061 Botani Bina Rahmah and 620086 Suriyah,
-   620122 Insan Mulia, 620029 Harum Hikmahnugraha and 620027 Almasoem are loaded.
-   11 banks are left.*
+   620122 Insan Mulia, 620029 Harum Hikmahnugraha, 620027 Almasoem, 620063 Gala
+   Mitra Abadi, 620080 Cilegon Mandiri and 620018 Bangun Drajat Warga are loaded.
+   8 banks are left.*
 5. **Checks and ranking in dbt**: doubtful ratios first, then the size group in
    `dim_bank` and the ranks in `fct_bank_quarter_metrics`, all with tests.
 6. **Dashboard**: the rank next to each ratio, and a table of the bank's group.
@@ -722,9 +723,10 @@ value would put the bank first in the ranking. Every ratio is still shown as pub
 | Case | Shown as | Rank |
 |---|---|---|
 | Published NPF gross is far from our calculation (exists already) | doubtful | no NPF rank |
-| NPF net is higher than NPF gross | doubtful | no NPF rank |
+| NPF net is higher than NPF gross, or an NPF is outside 0–100% (965% at 620080 in 2024-Q4; built 2026-12-29) | doubtful | no NPF rank |
 | Published BOPO is far from operating costs ÷ operating income in `laba_rugi` | doubtful | no BOPO rank |
 | ROA is positive although the bank made a loss, or the other way round | doubtful | no ROA rank |
+| ROA is far from profit ÷ total assets for a full year (97.55% at 620027 in 2024-Q4, the same number as its FDR) | doubtful | no ROA rank |
 | Operating income is close to zero or negative, so BOPO says nothing (-100% or 1,189% at 620061 in 2026) | as published | no BOPO rank |
 | KPMM is 0% although the balance sheet shows capital | doubtful | never ranked |
 | KPMM jumps for a single quarter (17% → 95% → 16%) | unusual, not wrong | never ranked |
@@ -735,7 +737,8 @@ the published figures of all loaded banks. It is built before the ranking.
 **What more banks change elsewhere**
 - Rechecks: 20 banks × 4 quarters every month would be about 2 hours of downloading. Before
   step 4 we decide whether to recheck fewer quarters.
-- The dbt test that allows up to 5 empty values of our own NPF gross becomes a share of all rows.
+- The dbt test for empty values of our own NPF gross allows 5% of all quarters instead of 5
+  quarters. *Done 2026-12-29.*
 - The reminder shortens only names that contain "Syariah"; it should handle "PT BPRS …" too.
 
 **Done when**
@@ -788,7 +791,7 @@ the published figures of all loaded banks. It is built before the ranking.
 | 19 | AWS region `eu-north-1` (Stockholm) | `ap-southeast-3` (Jakarta) | Region assigned to the account; Jakarta has no advantage once extraction is off AWS |
 | 20 | Gold tables use Iceberg | Hive tables | The Athena workgroup forces its own output location, so Hive tables would land in the results bucket, which is emptied after 7 days |
 | 21 | Show OJK's published FDR, not our own | Calculate it from deposits and financing | Our sums give a different ratio (about 77% against 71.96% for 2024-Q4), so OJK defines it differently |
-| 22 | Show doubtful ratios as published, with a warning | Correct them silently, hide them | The source stays visible. A quarter is marked when published NPF gross is more than 1 percentage point away from our own calculation; errors in other ratios are not detected |
+| 22 | Show doubtful ratios as published, with a warning | Correct them silently, hide them | The source stays visible. A quarter is marked when NPF figures are impossible, or when published NPF gross is more than 1 percentage point away from our own calculation; errors in other ratios are not detected |
 | 23 | Leave our NPF gross empty when the asset quality report covers less than 90% of financing | Calculate it anyway | An incomplete report gives a wrong figure (11% instead of 45%) and a false warning. Complete reports cover 93–100% |
 | 24 | Two DAGs that meet in S3 and DynamoDB | One DAG; laptop hands over raw files and AWS parses them | Each half can run where it must, and either can be off. Parsing takes seconds and must succeed before a file is replaced, so moving it to AWS adds a step without a benefit |
 | 25 | Planner retries failed units, not Airflow | Airflow task retries | Two retry systems would multiply the requests to OJK |
