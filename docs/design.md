@@ -203,7 +203,7 @@ The plan is computed from the state table, not from the run date:
    | `failed` | next run; after 4 failures in a row, alert and retry weekly |
    | `partial` | weekly |
    | `no_data` | weekly for 8 attempts, then monthly |
-   | `loaded` | monthly recheck, latest 4 quarters only |
+   | `loaded` | monthly recheck, latest 2 quarters only |
    | `unavailable` | never (set manually, with a reason) |
 
 3. New units come first, then retries, then rechecks, each oldest quarter first. Take
@@ -217,7 +217,7 @@ Consequences:
   that were still in progress.
 - A bank added to the config later is backfilled from 2020 automatically.
 - A quarter that OJK publishes late is never dropped, and never blocks the queue.
-- Corrections that a bank publishes later are picked up for the latest 4 quarters.
+- Corrections that a bank publishes later are picked up for the latest 2 quarters.
 
 ### 4.3 Airflow DAGs and the daily job
 
@@ -272,7 +272,7 @@ failed_attempts_before_slowdown: 4
 retry_after_days: 7
 no_data_weekly_attempts: 8
 slow_retry_days: 30        # no_data after the weekly attempts, and rechecks
-recheck_quarters: 4
+recheck_quarters: 2
 reminder_after_days: 7     # retries and rechecks; new quarters are reported at once
 http: {request_delay_seconds: 1.0, timeout_seconds: 60, retries: 3}
 banks:
@@ -749,8 +749,8 @@ Operating costs are derived from the profit, not taken from the published total:
 total is up to Rp 10 bn too low since 2025-Q3, while the single cost lines fit the profit.
 
 **What more banks change elsewhere**
-- Rechecks: 20 banks × 4 quarters every month would be about 2 hours of downloading. Before
-  step 4 we decide whether to recheck fewer quarters.
+- Rechecks: 21 banks × 4 quarters every month would be about 1 h 40 min of downloading, so only
+  the latest 2 quarters are rechecked (about 50 min). *Done 2026-12-29.*
 - The dbt test for empty values of our own NPF gross allows 5% of all quarters instead of 5
   quarters. *Done 2026-12-29.*
 - The reminder shortens only names that contain "Syariah"; it should handle "PT BPRS …" too.
@@ -772,7 +772,7 @@ total is up to Rp 10 bn too low since 2025-Q3, while the single cost lines fit t
 | OJK does not answer AWS (confirmed in Phase 0) | Extraction runs on a laptop; the planner catches up on days it was off |
 | OJK changes the template or labels | Label-pattern seed + "exactly one match" tests surface it immediately; bronze lets us re-parse |
 | Wrong bank name returns nothing silently | A `validate-bank` CLI command checks one report before a bank is added; header-identity test |
-| Banks correct reports after publication | Monthly recheck of the latest 4 quarters; older corrections are not detected |
+| Banks correct reports after publication | Monthly recheck of the latest 2 quarters; older corrections are not detected |
 | Bad data reaches the dashboard before a test on the final table fails | From Phase 5, dbt builds and tests everything in a test database first |
 | GitHub delays or drops a scheduled job | Harmless for quarterly data: the next day does the same work |
 | GitHub switches the schedule off after 60 days without activity | CloudWatch alarm outside GitHub; it is switched on again with one click |
@@ -817,3 +817,4 @@ total is up to Rp 10 bn too low since 2025-Q3, while the single cost lines fit t
 | 30 | Fixed size limits in rupiah, group of the latest quarter for all quarters | Equal thirds; a new group every quarter | A bank's group does not change because another bank was added, and its rank does not jump when it crosses a limit |
 | 31 | Rank only ROA, BOPO and NPF gross | Rank all ratios | For the others, more is not always better: a very high KPMM or FDR can also be a bad sign |
 | 32 | Rank by our own 12-month calculation | Rank the published ratios | Banks use different formulas, so published values cannot be compared fairly; an own formula is the same for all and is not changed by typing mistakes |
+| 33 | Recheck the latest 2 quarters | 4 quarters, all quarters | Halves the monthly downloading for 21 banks to about 50 minutes, but corrections to older reports are missed |

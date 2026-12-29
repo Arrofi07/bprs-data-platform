@@ -51,7 +51,8 @@ def test_when_an_old_quarter_is_due_again(status, days_ago, attempts, expected):
 def test_only_recent_loaded_quarters_are_rechecked():
     assert due("loaded", 30, period=RECENT) == "recheck"
     assert due("loaded", 29, period=RECENT) is None
-    assert due("loaded", 30, period=date(2025, 9, 30)) is None
+    assert due("loaded", 30, period=date(2026, 6, 30)) == "recheck"
+    assert due("loaded", 30, period=date(2026, 3, 31)) is None
 
 
 def test_new_units_come_first_then_retries_oldest_quarter_first():

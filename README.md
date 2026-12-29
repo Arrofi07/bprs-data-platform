@@ -83,7 +83,7 @@ workflow with an orchestrator. All decisions with their alternatives are in
 - The banks were chosen evenly by size, not by their results, but they are 21 of the 174 banks
   that reported in June 2026 ([list](docs/bank_sizes.csv)). Banks that closed since 2020 are
   missing, so the figures may look better than the whole sector.
-- The latest four quarters are checked again for corrections. Later changes to older reports are
+- The latest two quarters are checked again for corrections. Later changes to older reports are
   not noticed.
 - Deposits, financing, growth and the ranked ratios are own calculations from the published
   accounts. A rank covers only the 21 banks, and a good rank does not prove that a bank is healthy.
