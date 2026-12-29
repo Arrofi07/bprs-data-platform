@@ -11,3 +11,9 @@ roa,rasio,,[(]roa[)]$,1,true
 bopo,rasio,,[(]bopo[)]$,1,true
 fdr,rasio,,[(]fdr[)]$,1,true
 cash_ratio,rasio,,^cash ratio$,1,true
+pendapatan_penyaluran_dana,laba_rugi,,^([ivx]+[.] )?pendapatan dari penyaluran dana$,1,true
+bagi_hasil_nasabah,laba_rugi,,^([ivx]+[.] )?bagi hasil untuk (pemilik dana investasi|simpanan dan pembiayaan mudarabah dan dana syirkah temporer) -/-$,1,true
+pendapatan_operasional_lain,laba_rugi,,^([ivx]+[.] )?pendapatan operasional lainnya$,1,true
+nonoperasional,laba_rugi,,^([ivx]+[.] )?pendapatan dan beban nonoperasional$,1,true
+laba_sebelum_pajak,laba_rugi,,^([ivx]+[.] )?laba rugi tahun berjalan$,1,true
+modal,posisi_keuangan,liabilitas_ekuitas,^([0-9a-z]+[.] )?(modal disetor|tambahan modal disetor|cadangan umum|cadangan tujuan|belum ditentukan tujuannya)$,5,true

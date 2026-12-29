@@ -26,11 +26,41 @@ models:
           # Only a list of the gaps; own_npf_gross_is_rarely_empty.sql stops the build.
           - not_null:
               config: {severity: warn}
-      - name: rasio_meragukan
+      - name: roa_hitung_persen
+        description: >
+          Profit before tax of the last 12 months divided by average total assets of the last
+          four quarters. Empty for the first three quarters of a bank.
+      - name: bopo_hitung_persen
+        description: >
+          Operating costs plus the customers' share of the profit, divided by operating income,
+          for the last 12 months. Empty for the first three quarters of a bank.
+      - name: npf_meragukan
         description: >
           True if published and calculated NPF gross differ by more than 1 percentage point, if
           published NPF net is higher than NPF gross, or if either is outside 0-100%.
-          The published ratios of that quarter may be wrong, e.g. entered as decimals.
+      - name: roa_meragukan
+        description: >
+          True if published ROA is more than 2 percentage points outside the results of all usual
+          formulas, or exactly 0 although none of them is near 0
+      - name: bopo_meragukan
+        description: >
+          True if published BOPO is more than 20 percentage points outside the results of all
+          usual formulas, or not above 0
+      - name: kpmm_meragukan
+        description: True if published KPMM is exactly 0 although the balance sheet shows capital
+      - name: fdr_meragukan
+        description: True if published FDR is under 5% although the bank has financing
+      - name: rasio_meragukan
+        description: True if any of the five marks above is true. The ratios are shown as published.
+      - name: size_group
+        description: From dim_bank
+        data_tests: [not_null]
+      - name: npf_gross_peringkat
+        description: >
+          Rank among the loaded banks of the same size group in this quarter, by our own
+          calculation; 1 is best. Empty if fewer than 5 of them have a value.
+      - name: npf_gross_jumlah_bank
+        description: How many banks of the group have a value, for "3rd of 7"
 
   - name: fct_report_line
     description: Every published value of every report, amounts in full rupiah
@@ -53,6 +83,9 @@ models:
     columns:
       - name: bank_code
         data_tests: [unique, not_null]
+      - name: size_group
+        description: small, medium or large, by total assets in the latest quarter
+        data_tests: [not_null]
 
   - name: dim_period
     description: One row per quarter, without gaps

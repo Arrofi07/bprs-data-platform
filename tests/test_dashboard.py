@@ -32,7 +32,14 @@ OLD = {
     "cash_ratio_persen": "19.65",
     "npf_gross_hitung_persen": "3.91",
     "rasio_meragukan": "false",
+    "roa_hitung_persen": "2.9",
+    "bopo_hitung_persen": "75.1",
+    "roa_meragukan": "false",
+    "bopo_meragukan": "false",
+    "kpmm_meragukan": "false",
+    "fdr_meragukan": "false",
 }
+LATER_COLUMNS = list(OLD)[-6:]
 NEW = OLD | {
     "period": "2024-12-31",
     "quarter": "2024-Q4",
@@ -46,8 +53,8 @@ NEW = OLD | {
 }
 
 
-def open_page(state="SUCCEEDED", new=NEW):
-    rows = [list(OLD), list(OLD.values()), list(new.values())]
+def open_page(state="SUCCEEDED", new=NEW, columns=tuple(OLD)):
+    rows = [columns, *([bank[name] for name in columns] for bank in (OLD, new))]
     data = [{"Data": [{"VarCharValue": c} if c else {} for c in row]} for row in rows]
     athena = MagicMock()
     athena.get_query_execution.return_value = {"QueryExecution": {"Status": {"State": state}}}
@@ -105,3 +112,31 @@ def test_warning_names_an_impossible_npf_net():
     assert "NPF net (965.00%) is higher than NPF gross (11.34%)" in text
     assert "asset quality report" not in text
     assert metrics["NPF net"] == "965.00%"
+
+
+def test_warning_names_every_other_doubtful_ratio():
+    fine = {"npf_gross_persen": "3.0", "npf_gross_hitung_persen": "3.1"}
+    wrong = {
+        "roa_persen": "97.55",
+        "roa_hitung_persen": "2.85",
+        "roa_meragukan": "true",
+        "bopo_persen": "0",
+        "bopo_hitung_persen": None,
+        "bopo_meragukan": "true",
+        "kpmm_persen": "0",
+        "kpmm_meragukan": "true",
+        "fdr_persen": "1.3",
+        "fdr_meragukan": "true",
+    }
+    page, metrics = open_page(new=NEW | fine | wrong)
+    text = page.warning[0].value
+    assert "ROA is 97.55%, but the bank's own profit and loss report gives about 2.85%" in text
+    assert "BOPO is 0.00%, but the bank's own profit and loss report does not support" in text
+    assert "KPMM is 0%" in text and "FDR is 1.30%" in text and "NPF" not in text
+    assert metrics["ROA"] == "97.55%"
+
+
+def test_page_works_with_tables_from_before_the_update():
+    columns = [name for name in OLD if name not in LATER_COLUMNS]
+    page, _ = open_page(columns=columns)
+    assert "0.31%" in page.warning[0].value and "ROA" not in page.warning[0].value

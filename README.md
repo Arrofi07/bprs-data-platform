@@ -73,9 +73,9 @@ workflow with an orchestrator. All decisions with their alternatives are in
 ## What the data can and cannot tell
 
 - The reports are published by the banks and marked "unaudited by OJK". Some contain clear
-  mistakes, such as a problem financing ratio of 965%. The dashboard marks figures for problem
-  financing that are impossible or do not fit the bank's other reports. Other ratios are not
-  checked yet.
+  mistakes, such as a problem financing ratio of 965%. The dashboard shows ratios as published,
+  and warns when one is impossible or far from what the bank's other reports give. Smaller
+  mistakes are not detected.
 - The banks were chosen evenly by size, not by their results, but they are 21 of the 174 banks
   that reported in June 2026 ([list](docs/bank_sizes.csv)). Banks that closed since 2020 are
   missing, so the figures may look better than the whole sector.

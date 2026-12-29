@@ -1,0 +1,4 @@
+size_group,assets_from_rupiah,assets_below_rupiah
+small,0,75000000000
+medium,75000000000,200000000000
+large,200000000000,

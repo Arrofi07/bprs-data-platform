@@ -58,6 +58,9 @@ RATIOS = {
     "fdr_persen": ("FDR", "Financing compared with deposits, as published by OJK"),
     "cash_ratio_persen": ("Cash ratio", "Liquid assets compared with short-term liabilities"),
 }
+OWN_RATIOS = ["roa_hitung_persen", "bopo_hitung_persen"]
+MARKS = [f"{name}_meragukan" for name in ("rasio", "roa", "bopo", "kpmm", "fdr")]
+NEW_COLUMNS = [*OWN_RATIOS, *MARKS]
 
 
 @st.cache_data(ttl=3600, show_spinner="Loading data…")
@@ -85,7 +88,10 @@ def load_metrics() -> pd.DataFrame:
     growth = [f"{name}_{kind}_persen" for name in GROWTH for kind in COMPARISONS.values()]
     numbers = [*AMOUNTS, *growth, *RATIOS]
     data[numbers] = data[numbers].apply(pd.to_numeric)
-    data["rasio_meragukan"] = data["rasio_meragukan"] == "true"
+    # After an update this page can be newer than the tables for a few minutes
+    data = data.reindex(columns=[*data.columns, *(c for c in NEW_COLUMNS if c not in data)])
+    data[OWN_RATIOS] = data[OWN_RATIOS].apply(pd.to_numeric)
+    data[MARKS] = data[MARKS] == "true"
     return data
 
 
@@ -135,6 +141,20 @@ def doubts(row: pd.Series) -> str:
         for label, value in (("net", net), ("gross", gross)):
             if value < 0 or value > 100:
                 reasons.append(f"NPF {label} is {percent(value)}, which is not possible.")
+    for name in ("roa", "bopo"):
+        if row[f"{name}_meragukan"]:
+            own = row[f"{name}_hitung_persen"]
+            result = "does not support that" if pd.isna(own) else f"gives about {percent(own)}"
+            reasons.append(
+                f"Published {name.upper()} is {percent(row[f'{name}_persen'])}, but the bank's own "
+                f"profit and loss report {result}."
+            )
+    if row["kpmm_meragukan"]:
+        reasons.append("KPMM is 0%, although the balance sheet shows capital.")
+    if row["fdr_meragukan"]:
+        reasons.append(
+            f"FDR is {percent(row['fdr_persen'])}, although the balance sheet shows financing."
+        )
     return " ".join(reasons)
 
 

@@ -677,6 +677,7 @@ can follow. Loading stays on the laptop, building stays on GitHub.
    *Done 2026-12-29: all 21 banks, loaded with `bprs run`.*
 5. **Checks and ranking in dbt**: doubtful ratios first, then the size group in
    `dim_bank` and the ranks in `fct_bank_quarter_metrics`, all with tests.
+   *Done 2026-12-29.*
 6. **Dashboard**: the rank next to each ratio, and a table of the bank's group.
 7. **README and architecture diagram.**
    *Done 2026-12-29, before steps 5 and 6. Both add something to it.*
@@ -709,31 +710,42 @@ can follow. Loading stays on the laptop, building stays on GitHub.
   its rank would jump although nothing happened to its business.
 - Ranked are ROA (higher is better), BOPO and NPF gross (lower is better). FDR, KPMM and cash
   ratio are shown next to the group's median but not ranked, because more is not always better.
-- NPF gross uses our own calculation, as in the trend chart. A doubtful ratio gets no rank and
-  does not count for the others.
+- Ranked is **our own calculation**, not the published ratio. The banks do not use the same
+  formula: some count ROA from January, some scale it up to a year, some use the last 12 months.
+  Compared with ranking the published values, about half of the ROA and BOPO ranks change,
+  mostly by one place.
+    - ROA: profit before tax of the last 12 months ÷ average total assets of four quarters.
+    - BOPO: (operating costs + customers' share of the profit) ÷ operating income, last 12 months.
+    - NPF gross: as in the trend chart.
+- ROA and BOPO therefore have no rank for the first three quarters of 2020.
+- A mistake in a published ratio does not change a rank, so a doubtful ratio keeps its rank.
 - A rank is shown only when at least 5 banks of the group have a value for that quarter, and
   always with the number of banks: "3rd of 7". It is a rank among the banks we cover, not among
   all BPRS.
+- A rank says nothing about the reason. Daarul Hayat is first of the small banks for ROA in
+  2026-Q3, because about Rp 9.8 bn of other income in one quarter lifts its 12-month profit,
+  while 83% of its financing is problematic. The dashboard shows the three ranks together.
 
 **Doubtful ratios**
 
-So far only published NPF gross is checked (decision 22). Bank 620005 showed other mistakes, for
-example a BOPO of 6.23% in 2023-Q3, while its own profit and loss report gives about 92%. Such a
-value would put the bank first in the ranking. Every ratio is still shown as published, but:
+Every ratio is shown as published. A quarter gets a warning in these cases (built 2026-12-29,
+80 of 566 quarters, most of them from five banks):
 
-| Case | Shown as | Rank |
-|---|---|---|
-| Published NPF gross is far from our calculation (exists already) | doubtful | no NPF rank |
-| NPF net is higher than NPF gross, or an NPF is outside 0–100% (965% at 620080 in 2024-Q4; built 2026-12-29) | doubtful | no NPF rank |
-| Published BOPO is far from operating costs ÷ operating income in `laba_rugi` | doubtful | no BOPO rank |
-| ROA is positive although the bank made a loss, or the other way round | doubtful | no ROA rank |
-| ROA is far from profit ÷ total assets for a full year (97.55% at 620027 in 2024-Q4, the same number as its FDR) | doubtful | no ROA rank |
-| Operating income is close to zero or negative, so BOPO says nothing (-100% or 1,189% at 620061 in 2026) | as published | no BOPO rank |
-| KPMM is 0% although the balance sheet shows capital | doubtful | never ranked |
-| KPMM jumps for a single quarter (17% → 95% → 16%) | unusual, not wrong | never ranked |
+| Ratio | Doubtful when | Quarters | Example |
+|---|---|---|---|
+| NPF | published NPF gross is more than 1 point from our calculation, NPF net is above gross, or an NPF is outside 0–100% | 25 | 965% at 620080 in 2024-Q4 |
+| ROA | more than 2 points outside the results of all usual formulas, or exactly 0 although none is within 0.5 points of 0 | 29 | 97.55% at 620027 in 2024-Q4, the same number as its FDR |
+| BOPO | more than 20 points outside the results of all usual formulas, or not above 0 | 45 | 6.23% at 620005 in 2023-Q3, where the reports give about 92% |
+| KPMM | exactly 0 although the balance sheet shows capital | 3 | 620063 in 2020-Q1 |
+| FDR | under 5% although the bank has financing | 5 | 1.30% at 620029 in 2020-Q4 |
 
-What counts as "far" and as a "jump" is decided in step 5, after comparing our BOPO formula with
-the published figures of all loaded banks. It is built before the ranking.
+Two ideas from the first plan were dropped after looking at the data:
+- *ROA is positive although the bank made a loss.* At least 13 of these 26 cases are correct,
+  because the last 12 months were positive.
+- *KPMM jumps for a single quarter.* Capital can really change that fast.
+
+Operating costs are derived from the profit, not taken from the published total: at 620177 that
+total is up to Rp 10 bn too low since 2025-Q3, while the single cost lines fit the profit.
 
 **What more banks change elsewhere**
 - Rechecks: 20 banks × 4 quarters every month would be about 2 hours of downloading. Before
@@ -743,9 +755,10 @@ the published figures of all loaded banks. It is built before the ranking.
 - The reminder shortens only names that contain "Syariah"; it should handle "PT BPRS …" too.
 
 **Done when**
-- [ ] About 20 banks are loaded, and a sample of their figures matches the Excel files
-- [ ] Peer ranking compares banks of similar size, and follows the rules above
-- [ ] Known mistakes such as the BOPO of 620005 in 2023-Q3 have a warning and no rank
+- [x] About 20 banks are loaded, and a sample of their figures matches the Excel files
+- [ ] The dashboard shows a peer ranking of banks of similar size, following the rules above
+- [x] Known mistakes such as the BOPO of 620005 in 2023-Q3 have a warning and do not affect
+      a rank
 - [x] The README links the live dashboard and explains the main trade-offs
 - [x] The README contains an architecture diagram and names the limits of the data
 
@@ -792,7 +805,7 @@ the published figures of all loaded banks. It is built before the ranking.
 | 19 | AWS region `eu-north-1` (Stockholm) | `ap-southeast-3` (Jakarta) | Region assigned to the account; Jakarta has no advantage once extraction is off AWS |
 | 20 | Gold tables use Iceberg | Hive tables | The Athena workgroup forces its own output location, so Hive tables would land in the results bucket, which is emptied after 7 days |
 | 21 | Show OJK's published FDR, not our own | Calculate it from deposits and financing | Our sums give a different ratio (about 77% against 71.96% for 2024-Q4), so OJK defines it differently |
-| 22 | Show doubtful ratios as published, with a warning | Correct them silently, hide them | The source stays visible. A quarter is marked when NPF figures are impossible, or when published NPF gross is more than 1 percentage point away from our own calculation; errors in other ratios are not detected |
+| 22 | Show doubtful ratios as published, with a warning | Correct them silently, hide them | The source stays visible. Marked are values that are impossible or far from everything the bank's other reports give; smaller mistakes are not detected |
 | 23 | Leave our NPF gross empty when the asset quality report covers less than 90% of financing | Calculate it anyway | An incomplete report gives a wrong figure (11% instead of 45%) and a false warning. Complete reports cover 93–100% |
 | 24 | Two DAGs that meet in S3 and DynamoDB | One DAG; laptop hands over raw files and AWS parses them | Each half can run where it must, and either can be off. Parsing takes seconds and must succeed before a file is replaced, so moving it to AWS adds a step without a benefit |
 | 25 | Planner retries failed units, not Airflow | Airflow task retries | Two retry systems would multiply the requests to OJK |
@@ -802,3 +815,4 @@ the published figures of all loaded banks. It is built before the ranking.
 | 29 | `terraform apply` by hand | From GitHub after a merge | It would need very broad rights in a public repository, for changes that are rare |
 | 30 | Fixed size limits in rupiah, group of the latest quarter for all quarters | Equal thirds; a new group every quarter | A bank's group does not change because another bank was added, and its rank does not jump when it crosses a limit |
 | 31 | Rank only ROA, BOPO and NPF gross | Rank all ratios | For the others, more is not always better: a very high KPMM or FDR can also be a bad sign |
+| 32 | Rank by our own 12-month calculation | Rank the published ratios | Banks use different formulas, so published values cannot be compared fairly; an own formula is the same for all and is not changed by typing mistakes |

@@ -9,3 +9,11 @@ seeds:
     columns:
       - name: metric
         data_tests: [unique, not_null]
+
+  - name: size_groups
+    description: Limits of total assets for the size groups. Banks are ranked within a group.
+    config:
+      column_types: {assets_from_rupiah: double, assets_below_rupiah: double}
+    columns:
+      - name: size_group
+        data_tests: [unique, not_null]
