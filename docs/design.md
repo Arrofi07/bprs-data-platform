@@ -215,7 +215,8 @@ The plan is computed from the state table, not from the run date:
 3. New units come first, then retries, then rechecks, each oldest quarter first. Take
    up to `max_units_per_run`. If nothing is due, the plan is an empty list.
 4. A **recheck** downloads a loaded unit again and compares a hash of its cell values.
-   If they changed, the new file replaces the old one; S3 versioning keeps the original.
+   If they changed, the new file replaces the old one; S3 versioning keeps the original. A
+   missing or empty core report is no correction and replaces nothing.
 
 Consequences:
 - A failed or missed day skips nothing; the next run retries the same work.
@@ -251,7 +252,8 @@ Rules:
 - **Download and parse stay one task.** A new file must be parsed before it may replace an
   old one, and the state is saved together with the result. If a run is killed, the state of
   the unit in progress is unchanged, so only that unit is repeated, and it reuses the files
-  it already downloaded.
+  it already downloaded. A saved file that is damaged, belongs to another bank or quarter, or is
+  a core report without rows is not reused: OJK is asked for it again.
 - **OJK is asked by one task at a time**, and Airflow does not retry `load_unit`: the
   downloader already tries each report 3 times, and the planner retries on the next run.
 - **If 3 units in a row fail, the rest are skipped** without contacting OJK, as in

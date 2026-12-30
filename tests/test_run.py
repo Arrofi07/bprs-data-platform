@@ -1,9 +1,11 @@
 """Processing bank-quarters with a local folder, a fake state table and a fake OJK."""
 
 from datetime import date, datetime
+from io import BytesIO
 from pathlib import Path
 
 import pytest
+from openpyxl import load_workbook
 
 from bprs.pipeline import bronze_key, run_units, silver_key
 from bprs.planner import Unit
@@ -22,8 +24,9 @@ class FakeState(dict):
 
 
 class FakeOjk:
-    def __init__(self, missing=(), broken=()):
+    def __init__(self, missing=(), broken=(), instead=None):
         self.missing, self.broken, self.calls = missing, broken, []
+        self.instead = instead or {}  # report -> other file content
 
     def __call__(self, bank, period, report):
         self.calls.append(report)
@@ -31,8 +34,23 @@ class FakeOjk:
             raise ConnectionError("OJK is down")
         if report in self.missing:
             return None
+        if report in self.instead:
+            return self.instead[report]
         name = "kontinjensi" if report == "info_lainnya" else report  # any valid .xlsx
         return (FIXTURES / f"{PERIOD}_{name}.xlsx").read_bytes()
+
+
+def without_rows(report):
+    """The report as OJK shows it when the bank has not filled it in: only the headers."""
+    book = load_workbook(FIXTURES / f"{PERIOD}_{report}.xlsx")
+    sheet = book.active
+    for row in sheet.iter_rows():
+        if any(cell.value == "Jenis Rasio" for cell in row):
+            sheet.delete_rows(row[0].row + 1, sheet.max_row)
+            break
+    file = BytesIO()
+    book.save(file)
+    return file.getvalue()
 
 
 @pytest.fixture
@@ -74,6 +92,29 @@ def test_interrupted_unit_keeps_its_downloads(world):
     assert "posisi_keuangan" not in second.calls and "kualitas_aset" in second.calls
 
 
+WRONG_QUARTER = (FIXTURES / "2024-12-31_rasio.xlsx").read_bytes()
+
+
+@pytest.mark.parametrize(
+    ("content", "status"),
+    [(WRONG_QUARTER, "failed"), (b"PK damaged", "failed"), (without_rows("rasio"), "partial")],
+)
+def test_retry_asks_again_for_a_file_that_cannot_be_used(world, content, status):
+    run(world, FakeOjk(instead={"rasio": content}))
+    assert world[1][KEY].status == status
+    again = FakeOjk()
+    assert run(world, again, "retry")
+    assert again.calls == ["rasio"]  # the good files are kept
+    assert world[1][KEY].status == "loaded" and world[1][KEY].rows_loaded == 326
+
+
+def test_unusable_file_stays_unusable_if_ojk_has_nothing_better(world):
+    run(world, FakeOjk(instead={"rasio": without_rows("rasio")}))
+    assert run(world, FakeOjk(missing=["rasio"]), "retry")
+    assert world[1][KEY].status == "partial" and world[1][KEY].reason == "rasio is empty"
+    assert world[1][KEY].attempts == 2 and not world[1].silver_changed
+
+
 def test_retry_that_finds_nothing_new_writes_nothing(world):
     run(world, FakeOjk(missing=["rasio"]))
     world[0].write(silver_key(*KEY), b"untouched")
@@ -91,13 +132,21 @@ def test_recheck_without_changes_writes_nothing(world):
     assert not world[1].silver_changed and world[0].read(silver_key(*KEY)) == b"untouched"
 
 
-@pytest.mark.parametrize("ojk", [FakeOjk(missing=["rasio"]), FakeOjk(broken=["rasio"])])
+@pytest.mark.parametrize(
+    "ojk",
+    [
+        FakeOjk(missing=["rasio"]),
+        FakeOjk(broken=["rasio"]),
+        FakeOjk(instead={"rasio": without_rows("rasio")}),
+        FakeOjk(instead={"rasio": WRONG_QUARTER}),
+    ],
+)
 def test_failed_recheck_keeps_the_loaded_data(world, ojk):
     run(world, FakeOjk())
     before = world[0].read(bronze_key(*KEY, "rasio"))
     run(world, ojk, "recheck")
     assert world[1][KEY].status == "loaded" and world[1][KEY].rows_loaded == 326
-    assert world[0].read(bronze_key(*KEY, "rasio")) == before
+    assert world[0].read(bronze_key(*KEY, "rasio")) == before and not world[1].silver_changed
 
 
 def test_recheck_with_a_correction_replaces_the_data(world):

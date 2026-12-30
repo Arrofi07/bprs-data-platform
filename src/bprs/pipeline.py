@@ -88,6 +88,16 @@ def to_silver(
     ]
 
 
+def is_usable(content: bytes, report: str, bank: str, period: date) -> bool:
+    """False for a file worth asking OJK for again: damaged, the wrong one, or without rows."""
+    try:
+        if report not in LAYOUTS:  # stored, but not parsed
+            return bool(content_hash(content))
+        return bool(parse_report(content, report, bank, period)) or report not in CORE_REPORTS
+    except Exception:
+        return False
+
+
 def process_unit(
     unit: Unit, previous: UnitState | None, storage: Storage, source: Source
 ) -> tuple[UnitState, bool]:
@@ -97,15 +107,19 @@ def process_unit(
     contents = {}
     for report in REPORT_TYPES:
         key = bronze_key(bank, period, report)
-        content = None
+        saved = None
         if not recheck:  # keep what an interrupted or incomplete earlier run downloaded
             try:
-                content = storage.read(key)
+                saved = storage.read(key)
             except FileNotFoundError:
                 pass
-        if content is None:
+        if saved is not None and is_usable(saved, report, bank, period):
+            content = saved
+        else:
             content = source(bank, period, report)
-            if content is not None and not recheck:
+            if content is None:
+                content = saved
+            elif not recheck:
                 storage.write(key, content)
         if content is not None:
             contents[report] = content
@@ -113,9 +127,17 @@ def process_unit(
     now = utc_now()
     hashes = {report: content_hash(content) for report, content in contents.items()}
     if recheck:
-        missing = previous.hashes.keys() - hashes.keys()
+        # An empty core report is no correction, so it must not replace good data either.
+        empty = {
+            report
+            for report in contents.keys() & set(CORE_REPORTS)
+            if not parse_report(contents[report], report, bank, period)
+        }
+        missing = (previous.hashes.keys() - hashes.keys()) | empty
         if missing or hashes == previous.hashes:
-            note = f"recheck: OJK did not return {', '.join(sorted(missing))}" if missing else ""
+            note = (
+                f"recheck: missing or empty at OJK: {', '.join(sorted(missing))}" if missing else ""
+            )
             kept = UnitState(
                 "loaded",
                 previous.attempts + 1,
