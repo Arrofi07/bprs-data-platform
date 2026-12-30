@@ -827,7 +827,7 @@ result.
 | 17 | Write state per unit | One state update at the end of the run | An interrupted run keeps its finished work, and OJK is not asked for it again |
 | 18 | Extract on a laptop, upload to S3 | Another AWS region, a proxy | OJK answers neither Stockholm nor Jakarta; its block is respected, not bypassed |
 | 19 | AWS region `eu-north-1` (Stockholm) | `ap-southeast-3` (Jakarta) | Region assigned to the account; Jakarta has no advantage once extraction is off AWS |
-| 20 | Gold tables use Iceberg | Hive tables | The Athena workgroup forces its own output location, so Hive tables would land in the results bucket, which is emptied after 7 days |
+| 20 | Gold tables use Iceberg | Hive tables | The Athena workgroup forces its own output location, so Hive tables would land in the results bucket, which is emptied after 14 days |
 | 21 | Show OJK's published FDR, not our own | Calculate it from deposits and financing | Our sums give a different ratio (about 77% against 71.96% for 2024-Q4), so OJK defines it differently |
 | 22 | Show doubtful ratios as published, with a warning | Correct them silently, hide them | The source stays visible. Marked are values that are impossible or far from everything the bank's other reports give; smaller mistakes are not detected |
 | 23 | Leave our NPF gross empty when the asset quality report covers less than 90% of financing | Calculate it anyway | An incomplete report gives a wrong figure (11% instead of 45%) and a false warning. Complete reports cover 93–100% |

@@ -79,7 +79,7 @@ resource "aws_glue_catalog_table" "report_line" {
   }
 }
 
-# Athena saves every query result as a file. They are temporary: deleted after 7 days.
+# Athena saves every query result as a file. They are temporary: deleted after 14 days.
 resource "aws_s3_bucket" "athena_results" {
   bucket_prefix = "bprs-athena-results-"
   force_destroy = true
@@ -101,7 +101,7 @@ resource "aws_s3_bucket_lifecycle_configuration" "athena_results" {
     status = "Enabled"
     filter {}
     expiration {
-      days = 7
+      days = 14
     }
   }
 }

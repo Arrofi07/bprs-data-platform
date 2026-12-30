@@ -9,7 +9,7 @@ flags:
   send_anonymous_usage_stats: false
 
 # Tables must be Iceberg. The Athena workgroup decides where results go, so a normal
-# (Hive) table would land in the results bucket, which is emptied after 7 days.
+# (Hive) table would land in the results bucket, which is emptied after 14 days.
 models:
   bprs:
     +materialized: view
