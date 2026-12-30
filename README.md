@@ -6,7 +6,7 @@ Indonesian Islamic rural banks (BPRS) must publish a financial report every quar
 regulator, OJK, shows them on its website one bank and one quarter at a time, which makes it
 hard to see how a bank develops or to compare it with others.
 
-This project collects the reports of 21 banks since 2020, turns them into tested tables on AWS,
+This project collects the reports of 31 banks since 2020, turns them into tested tables on AWS,
 and shows them in a public dashboard: **https://bprs-dashboard.streamlit.app**
 
 The dashboard also ranks each bank among banks of similar size. The published ratios follow
@@ -80,13 +80,13 @@ workflow with an orchestrator. All decisions with their alternatives are in
   mistakes, such as a problem financing ratio of 965%. The dashboard shows ratios as published,
   and warns when one is impossible or far from what the bank's other reports give. Smaller
   mistakes are not detected.
-- The banks were chosen evenly by size, not by their results, but they are 21 of the 174 banks
+- The banks were chosen evenly by size, not by their results, but they are 31 of the 174 banks
   that reported in June 2026 ([list](docs/bank_sizes.csv)). Banks that closed since 2020 are
   missing, so the figures may look better than the whole sector.
 - The latest two quarters are checked again for corrections. Later changes to older reports are
   not noticed.
 - Deposits, financing, growth and the ranked ratios are own calculations from the published
-  accounts. A rank covers only the 21 banks, and a good rank does not prove that a bank is healthy.
+  accounts. A rank covers only the 31 banks, and a good rank does not prove that a bank is healthy.
 
 ## Run it
 
@@ -110,6 +110,16 @@ uv run streamlit run dashboard/app.py
 
 Loading with Airflow instead: `docker compose up -d --build`, open http://localhost:8080 and
 trigger `bprs_extract`.
+
+### Add a bank
+
+1. Add its code and its exact name at OJK to `config/pipeline.yml`.
+2. Load its history with `bprs run`, repeated until `bprs plan` shows nothing due.
+3. Make it visible to Athena: `cd infra/terraform && terraform apply`. The plan should show one
+   change and nothing destroyed.
+4. Test it without touching the dashboard:
+   `uv run dbt build --target test --project-dir dbt --profiles-dir dbt`
+5. Push the new list. GitHub builds and tests everything again, then updates the dashboard.
 
 | Folder | Content |
 |---|---|

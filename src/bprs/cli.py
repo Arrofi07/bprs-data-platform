@@ -123,7 +123,7 @@ def run(args: argparse.Namespace) -> None:
 def transform(args: argparse.Namespace) -> None:
     state = open_state(args.data)
     try:
-        build_gold(state, args.data.rstrip("/").rsplit("/", 1)[1], Path("dbt"))
+        build_gold(state, args.data.rstrip("/").rsplit("/", 1)[1], Path("dbt"), load_config().banks)
     except RuntimeError as error:
         raise SystemExit(str(error)) from None
     finally:

@@ -1,4 +1,4 @@
-"""Builds gold with dbt when silver or the dbt project has changed (design.md §4.3).
+"""Builds gold with dbt when silver, dbt or the bank list has changed (design.md §4.3).
 
 GitHub Actions does this every day with `bprs transform`, which uses the same code. Start
 this workflow only by hand, and not while the GitHub job is running.
@@ -9,6 +9,7 @@ from pathlib import Path
 
 from airflow.sdk import dag, task
 
+from bprs.config import load_config
 from bprs.pipeline import utc_now
 from bprs.state import DynamoState
 from bprs.transform import build_gold
@@ -17,6 +18,7 @@ ENV = os.environ.get("BPRS_ENV", "dev")
 STATE_TABLE = f"bprs_{ENV}_ingestion_state"
 DBT = "/opt/airflow/dbt-env/bin/dbt"
 DBT_PROJECT = Path("/opt/airflow/dbt")
+CONFIG = "/opt/bprs/pipeline.yml"
 
 
 @dag(
@@ -30,7 +32,8 @@ DBT_PROJECT = Path("/opt/airflow/dbt")
 def bprs_transform():
     @task
     def dbt_build() -> None:
-        build_gold(DynamoState(STATE_TABLE), ENV, DBT_PROJECT, DBT)
+        banks = load_config(CONFIG).banks
+        build_gold(DynamoState(STATE_TABLE), ENV, DBT_PROJECT, banks, DBT)
 
     @task(trigger_rule="all_done")
     def write_heartbeat() -> None:

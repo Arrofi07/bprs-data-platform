@@ -1,7 +1,7 @@
 # BPRS Data Platform — Design
 
 Status: **all phases built**; open: 7 days of unattended daily runs (Phase 5) · Last updated:
-2026-12-29
+2026-12-31
 
 An end-to-end data platform that collects quarterly published financial reports of
 Indonesian Islamic rural banks (BPRS, *Bank Perekonomian Rakyat Syariah*) from the
@@ -189,8 +189,9 @@ eligible around 1 March 2027.
 | The other two starting banks | 54 | 2 |
 | 18 more banks | 486 | at least 17 |
 
-The backfill of all 21 banks (567 units) was finished on 2026-12-29. From now on, a new quarter
-is 21 units (one run), and the monthly recheck 42 units (two runs, about 50 minutes).
+The backfill of the first 21 banks (567 units) was finished on 2026-12-29, that of 10 more
+(270 units) on 2026-12-31. With 31 banks, a new quarter is 31 units (two runs), and the monthly
+recheck 62 units (three runs, about 1 h 15 min).
 
 Loading is always started by hand. A daily check on GitHub reminds us when something is due;
 most days nothing is.
@@ -242,7 +243,7 @@ messages to each other: `bprs_extract` leaves its result in S3 and DynamoDB, and
 
 | Task | What it does |
 |---|---|
-| `dbt_build` | If silver or the dbt project has changed since the last successful build: run dbt models and tests in the test database, then in the live one, then record what was built |
+| `dbt_build` | If silver, the dbt project or the bank list has changed since the last successful build: run dbt models and tests in the test database, then in the live one, then record what was built |
 | `write_heartbeat` | Write the run heartbeat to DynamoDB, also after failures and skips |
 | `watcher` | Fail if any task above failed |
 
@@ -347,7 +348,7 @@ renumbers lines, and stops repeated labels from colliding.
 
 Two extra items use `bank_code = "_pipeline"`; the planner ignores them:
 - `period = "last_run"`: the run heartbeat for the health check.
-- `period = "dbt"`: `silver_changed_at`, `built_with` (a hash of the files in `dbt/`; dbt is
+- `period = "dbt"`: `silver_changed_at`, `built_with` (a hash of the files in `dbt/` and the bank codes; dbt is
   also due when it differs) and `built_from`: the value of
   `silver_changed_at` that was read just before the last successful build. dbt is due when
   the two differ. Comparing with the time of the build instead could miss a unit that was
@@ -396,7 +397,8 @@ dbt tests, run whenever silver has changed since the last successful build, and 
   varies, §2.3) for every bank and quarter.
 - **Asset quality**: the five quality classes add up to `jumlah` for every account.
 - **Metric definitions**: each definition matches the expected number of lines per
-  bank-quarter, which catches OJK renaming a line.
+  bank-quarter, which catches OJK renaming a line. Only a published ratio may be missing, at up
+  to 10% of the banks in a quarter, because single reports are incomplete (decision 34).
 - **Own calculations**: NPF gross may be empty in at most 5% of all quarters; ROA and BOPO
   only where one of the last 4 quarters is missing. The costs behind BOPO must fit the single
   cost lines.
@@ -458,8 +460,8 @@ Athena has no local equivalent, so both use real AWS resources (cost: cents).
 
 ### 7.4 CI/CD (GitHub Actions)
 - **Pull request and push**: ruff, pytest. No AWS access.
-- **Push to `main`, after the checks passed**: the same job as every day. It builds if silver
-  or the `dbt/` folder has changed since the last successful build.
+- **Push to `main`, after the checks passed**: the same job as every day. It builds if silver,
+  the `dbt/` folder or the bank list has changed since the last successful build.
 - **Dashboard**: Streamlit Community Cloud updates itself from `main`.
 
 ### 7.5 Monitoring and alerting
@@ -639,7 +641,8 @@ reports are due, and an alarm on AWS watches GitHub. No server.
    sides: it can read silver, and it cannot write there.
    *Done 2026-12-28: the job `AWS access` can be run again at any time to check this.*
 3. **Daily build**: if silver or `dbt/` has changed, build and test in `bprs_test_gold`, then
-   build `bprs_dev_gold`. `built_with` records the version of the `dbt/` folder.
+   build `bprs_dev_gold`. `built_with` records the version of the `dbt/` folder and, since
+   2026-12-31, the bank list.
    `bprs_extract` stops starting `bprs_transform`. A retry that finds nothing new should no
    longer count as a change of silver.
    *Done 2026-12-28: runs daily at 01:17 UTC. A build of both databases takes 2 minutes.*
@@ -720,6 +723,10 @@ can follow. Loading stays on the laptop, building stays on GitHub.
   The dashboard and the README say so.
 - Botani Bina Rahmah was medium in 2026-Q2, but fell to Rp 66 bn in 2026-Q3 after a loss of
   Rp 46 bn. It therefore counts as small: 8 small, 6 medium and 7 large banks.
+- 10 more banks were added on 2026-12-31, chosen in the same way: Fajar Sejahtera Bali,
+  Margirizki Bahagia, Puduarta Insani, Harta Insan Karimah Jawa Tengah, Amanah Insani, Sarana
+  Prima Mandiri, Amanah Sejahtera, Amanah Bangsa, Barokah Dana Sejahtera and Harta Insan Karimah
+  Cibitung. In their latest quarter, the 31 banks are 12 small, 10 medium and 9 large.
 
 **How banks are compared**
 - The size group follows from total assets in the bank's latest quarter: small, medium or
@@ -747,7 +754,8 @@ can follow. Loading stays on the laptop, building stays on GitHub.
 **Doubtful ratios**
 
 Every ratio is shown as published. A quarter gets a warning in these cases (built 2026-12-29,
-80 of 566 quarters, most of them from five banks):
+80 of 566 quarters, most of them from five banks; the table shows these. With 31 banks it is
+118 of 836):
 
 | Ratio | Doubtful when | Quarters | Example |
 |---|---|---|---|
@@ -785,6 +793,11 @@ total is up to Rp 10 bn too low since 2025-Q3, while the single cost lines fit t
 from Phase 3. 4,779 figures in the live tables were compared with the source `.xlsx` files, no
 differences. The ranks and warnings were calculated a second time outside dbt, with the same
 result.
+
+**10 more banks (2026-12-31):** 835 of 837 bank-quarters are loaded. 2,278 figures of the new
+banks were compared with the source `.xlsx` files, no differences. The ratio report of 620115 for
+2022-Q4 ends before FDR and cash ratio, so both are shown as "Not available". Known gap: an NPF
+net above our own NPF gross is not marked when no gross was published (620127 in 2020-Q1).
 
 ---
 
@@ -841,3 +854,4 @@ result.
 | 31 | Rank only ROA, BOPO and NPF gross | Rank all ratios | For the others, more is not always better: a very high KPMM or FDR can also be a bad sign |
 | 32 | Rank by our own 12-month calculation | Rank the published ratios | Banks use different formulas, so published values cannot be compared fairly; an own formula is the same for all and is not changed by typing mistakes |
 | 33 | Recheck the latest 2 quarters | 4 quarters, all quarters | Halves the monthly downloading for 21 banks to about 50 minutes, but corrections to older reports are missed |
+| 34 | A published ratio may be missing at up to 10% of the banks in a quarter | Every bank must have every ratio; a list of known gaps | One incomplete report at OJK would stop all updates. A line that OJK renames is missing at all banks and is still caught |
