@@ -45,7 +45,6 @@ AMOUNTS = {
 GROWTH = ("total_aset", "dana_pihak_ketiga", "pembiayaan")
 COMPARISONS = {"Year before": "yoy", "Quarter before": "qoq"}
 RATIOS = {
-    "kpmm_persen": ("KPMM", "Capital adequacy: capital compared with risk-weighted assets"),
     "npf_net_persen": ("NPF net", "Problem financing after provisions, share of all financing"),
     "npf_gross_persen": ("NPF gross, published", "Problem financing before provisions"),
     "npf_gross_hitung_persen": (
@@ -53,11 +52,14 @@ RATIOS = {
         "Substandard, doubtful and loss financing from the asset quality report, "
         "divided by all financing",
     ),
+    "kpmm_persen": ("KPMM", "Capital adequacy: capital compared with risk-weighted assets"),
     "roa_persen": ("ROA", "Return on assets"),
     "bopo_persen": ("BOPO", "Operating costs compared with operating income; lower is better"),
     "fdr_persen": ("FDR", "Financing compared with deposits, as published by OJK"),
     "cash_ratio_persen": ("Cash ratio", "Liquid assets compared with short-term liabilities"),
 }
+MAIN = {f"{name}_rupiah": AMOUNTS[f"{name}_rupiah"] for name in GROWTH}
+OTHER = {name: text for name, text in AMOUNTS.items() if "laba" in name} | RATIOS
 OWN_RATIOS = ["roa_hitung_persen", "bopo_hitung_persen"]
 MARKS = [f"{name}_meragukan" for name in ("rasio", "roa", "bopo", "kpmm", "fdr")]
 # Ranked by our own calculation: name -> (label, explanation)
@@ -80,6 +82,9 @@ SIZES = {
     "medium": "Rp 75 bn to under Rp 200 bn",
     "large": "Rp 200 bn or more",
 }
+# Heights in pixels. The three main cards together are as high as the charts beside them.
+CHART_HEIGHT = 260
+CARD_HEIGHT = 168
 NEW_COLUMNS = ["size_group", *OWN_RATIOS, *MARKS, *RANKS]
 
 
@@ -125,21 +130,29 @@ def percent(value: float) -> str:
     return "Not available" if pd.isna(value) else f"{value:.2f}%"
 
 
-def cards(row: pd.Series, metrics: dict, show, per_row: int, compare: str = "") -> None:
-    items = list(metrics.items())
+def main_cards(row: pd.Series, compare: str) -> None:
+    """The three large figures below each other, with their growth."""
+    for name, (label, explanation) in MAIN.items():
+        growth = row[f"{name.removesuffix('_rupiah')}_{COMPARISONS[compare]}_persen"]
+        st.metric(
+            label,
+            rupiah(row[name]),
+            delta=None if pd.isna(growth) else f"{growth:+.1f}% vs {compare.lower()}",
+            delta_color="off",  # growth is not always good news
+            help=explanation,
+            border=True,
+            height=CARD_HEIGHT,
+        )
+
+
+def other_cards(row: pd.Series, per_row: int = 5) -> None:
+    items = list(OTHER.items())
     for start in range(0, len(items), per_row):
-        columns = st.columns(per_row)
-        for column, (name, (label, explanation)) in zip(columns, items[start:], strict=False):
-            base = name.removesuffix("_rupiah")
-            growth = row[f"{base}_{COMPARISONS[compare]}_persen"] if base in GROWTH else None
-            column.metric(
-                label,
-                show(row[name]),
-                delta=None if pd.isna(growth) else f"{growth:+.1f}% vs {compare.lower()}",
-                delta_color="off",  # growth is not always good news
-                help=explanation,
-                border=True,
-            )
+        for column, (name, (label, explanation)) in zip(
+            st.columns(per_row), items[start:], strict=False
+        ):
+            show = rupiah if name.endswith("_rupiah") else percent
+            column.metric(label, show(row[name]), help=explanation, border=True)
 
 
 def doubts(row: pd.Series) -> str:
@@ -251,7 +264,7 @@ def trend(history: pd.DataFrame, column: str, title: str, unit: str, scale: floa
         alt.Chart(points.dropna(), title=title)
         .mark_bar(
             color="#338ced" if dark else "#257de0",
-            size=min(24, 190 // len(axis)),
+            width={"band": 0.7},  # share of the room per quarter, so bars fit every screen
             cornerRadiusEnd=2,
         )
         .encode(
@@ -259,7 +272,7 @@ def trend(history: pd.DataFrame, column: str, title: str, unit: str, scale: floa
             y=alt.Y("Value:Q", title=unit, axis={"tickCount": 4}),
             tooltip=["Quarter", alt.Tooltip("Value:Q", title=unit, format=",.2f")],
         )
-        .properties(height=240)
+        .properties(height=CHART_HEIGHT)
     )
 
 
@@ -283,28 +296,48 @@ quarter = quarter_filter.selectbox("Quarter", history["quarter"])
 compare = compare_filter.selectbox("Compare with", COMPARISONS)
 selected = history[history["quarter"] == quarter].iloc[0]
 
-period_end = pd.Timestamp(selected["period"])
-st.subheader(f"{quarter}: figures as of {period_end.day} {period_end:%B %Y}")
-cards(selected, AMOUNTS, rupiah, per_row=5, compare=compare)
+left, right = st.columns(2)
+with left:
+    st.subheader("Trend")
+    st.altair_chart(trend(history, "total_aset_rupiah", "Total assets", "billion rupiah", 1e9))
+    profit, financing = st.columns(2)
+    profit.altair_chart(
+        trend(
+            history,
+            "laba_bersih_kuartal_rupiah",
+            "Net profit per quarter",
+            "billion rupiah",
+            1e9,
+        )
+    )
+    financing.altair_chart(
+        trend(
+            history,
+            "npf_gross_hitung_persen",
+            "NPF gross, our calculation",
+            "% of financing",
+            1,
+        )
+    )
+with right:
+    period_end = pd.Timestamp(selected["period"])
+    st.subheader(f"{quarter}, as of {period_end.day} {period_end:%B %Y}")
+    main_cards(selected, compare)
+st.caption(
+    "An empty place in a chart means the report is missing at OJK or the figure cannot be "
+    "calculated."
+)
+
+st.subheader(f"Other figures, {quarter}")
 if selected["rasio_meragukan"]:
     st.warning(
         f"**The published ratios for this quarter may be wrong.** {doubts(selected)} "
         "All ratios are shown as published, without correction.",
         icon="⚠️",
     )
-cards(selected, RATIOS, percent, per_row=4)
+other_cards(selected)
 if pd.notna(selected["size_group"]):
     show_ranks(selected, data)
-
-st.subheader("Trend")
-charts = [
-    ("total_aset_rupiah", "Total assets", "billion rupiah", 1e9),
-    ("laba_bersih_kuartal_rupiah", "Net profit of each quarter alone", "billion rupiah", 1e9),
-    ("npf_gross_hitung_persen", "NPF gross, our calculation", "% of financing", 1),
-]
-for place, chart in zip(st.columns(len(charts)), charts, strict=True):
-    place.altair_chart(trend(history, *chart))
-st.caption("An empty place means the report is missing at OJK or the figure cannot be calculated.")
 
 st.subheader("All available quarters")
 table = pd.DataFrame({"Quarter": history["quarter"]})

@@ -75,7 +75,7 @@ def open_page(state="SUCCEEDED", new=NEW, columns=tuple(OLD), others=()):
 
 def test_shows_the_latest_quarter_first():
     page, metrics = open_page()
-    assert page.subheader[0].value == "2024-Q4: figures as of 31 December 2024"
+    assert page.subheader[1].value == "2024-Q4, as of 31 December 2024"
     assert metrics["Total assets"] == "Rp 530.8 bn"
     assert metrics["Net profit, this quarter"] == "-Rp 28.5 bn"
     assert page.metric[0].delta == "+17.2% vs year before"
@@ -87,11 +87,24 @@ def test_switching_quarter_changes_every_card():
     page, _ = open_page()
     page.selectbox[1].select("2023-Q3").run()
     metrics = {m.label: m.value for m in page.metric}
-    assert page.subheader[0].value == "2023-Q3: figures as of 30 September 2023"
+    assert page.subheader[1].value == "2023-Q3, as of 30 September 2023"
     assert metrics["Total assets"] == "Rp 434.3 bn"
     assert metrics["NPF gross, published"] == "Not available"
     assert metrics["Net profit, this quarter"] == "Not available"
     assert page.metric[0].delta == ""
+
+
+def test_sections_are_in_order():
+    page, _ = open_page()
+    assert [header.value for header in page.subheader] == [
+        "Trend",
+        "2024-Q4, as of 31 December 2024",
+        "Other figures, 2024-Q4",
+        "Compared with other large banks, 2024-Q4",
+        "All available quarters",
+    ]
+    main = [metric.label for metric in page.metric][:3]
+    assert main == ["Total assets", "Customer deposits", "Financing"]
 
 
 def test_failed_query_shows_a_message():

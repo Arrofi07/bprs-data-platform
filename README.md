@@ -12,7 +12,7 @@ and shows them in a public dashboard: **https://bprs-dashboard.streamlit.app**
 The dashboard also ranks each bank among banks of similar size. The published ratios follow
 different formulas, so the ranking uses one own formula for all banks.
 
-![Dashboard with key figures of one bank and its rank among large banks](docs/dashboard.png)
+![Dashboard with the trend and key figures of one bank and its rank among large banks](docs/dashboard.png)
 
 **Built with** Python, SQL, dbt, AWS (S3, Athena, Glue, DynamoDB, CloudWatch), Terraform,
 Airflow, Docker, GitHub Actions and Streamlit.
