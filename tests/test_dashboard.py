@@ -189,3 +189,36 @@ def test_rank_and_table_of_the_same_size_group():
     assert list(table["Bank"]) == ["B", "➤ Bank A", "Median of the group"]
     assert list(table["ROA, 12 months"]) == ["5.40% (1st)", "2.76% (2nd)", "4.08%"]
     assert list(table["FDR"]) == ["1.30% ⚠️", "72.78%", "72.78%"]  # doubtful is not in the median
+
+
+def test_only_the_doubtful_ratio_is_marked_in_the_table_of_quarters():
+    def marked(**changes):
+        page, _ = open_page(new=NEW | {"npf_gross_hitung_persen": "3.1"} | changes)
+        table = page.dataframe[-1].value
+        assert not table.iloc[1].astype(str).str.contains("⚠️").any()  # the other quarter is fine
+        return [name for name in table if "⚠️" in str(table[name].iloc[0])]
+
+    fine = {"npf_gross_persen": "3.0"}
+    assert marked(**fine, kpmm_meragukan="true", roa_meragukan="true") == ["KPMM", "ROA"]
+    assert marked(**fine, bopo_meragukan="true", fdr_meragukan="true") == ["BOPO", "FDR"]
+    assert marked(npf_gross_persen="0.31", npf_net_persen="0.2") == ["NPF gross, published"]
+    assert marked(npf_gross_persen="0.31", npf_net_persen="1.5") == ["NPF gross, published"]
+    # a net just above our own gross is only rounding, when the published gross is the wrong one
+    assert marked(npf_gross_persen="0.31", npf_net_persen="3.11") == ["NPF gross, published"]
+    assert marked(**fine, npf_net_persen="965.0") == ["NPF net"]
+    unknown = {"npf_gross_hitung_persen": None, "npf_net_persen": "4.0"}
+    assert marked(**fine, **unknown) == ["NPF net", "NPF gross, published"]
+
+
+def test_total_assets_chart_has_the_medians_of_the_size_group_and_of_all_banks():
+    others = [
+        NEW | {"bank_name": "Large", "total_aset_rupiah": "2E11"},
+        NEW | {"bank_name": "Larger", "total_aset_rupiah": "3E11"},
+        NEW | {"bank_name": "Small", "total_aset_rupiah": "1E9", "size_group": "small"},
+    ]
+    page, _ = open_page(others=others)
+    charts = [chart.proto for chart in page.get("vega_lite_chart")]
+    assert "Median of large banks" in charts[0].spec and "Median of all banks" in charts[0].spec
+    assert not any("Median" in chart.spec for chart in charts[1:])
+    note = " ".join(caption.value for caption in page.caption)
+    assert "**small** under Rp 75 bn" in note and "in the group **large**" in note

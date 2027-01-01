@@ -83,8 +83,9 @@ SIZES = {
     "large": "Rp 200 bn or more",
 }
 # Heights in pixels. The three main cards together are as high as the charts beside them.
+MAIN_CHART_HEIGHT = 320
 CHART_HEIGHT = 260
-CARD_HEIGHT = 168
+CARD_HEIGHT = 188
 NEW_COLUMNS = ["size_group", *OWN_RATIOS, *MARKS, *RANKS]
 
 
@@ -191,6 +192,25 @@ def doubts(row: pd.Series) -> str:
     return " ".join(reasons)
 
 
+def doubtful_ratios(row: pd.Series) -> set[str]:
+    """The published ratios to mark, by the same rules as doubts()."""
+    marked = {
+        f"{name}_persen" for name in ("roa", "bopo", "kpmm", "fdr") if row[f"{name}_meragukan"]
+    }
+    net, gross = row["npf_net_persen"], row["npf_gross_persen"]
+    own = row["npf_gross_hitung_persen"]
+    if gross < 0 or gross > 100 or abs(gross - own) > 1:
+        marked.add("npf_gross_persen")
+    if net < 0 or net > 100:
+        marked.add("npf_net_persen")
+    if net > gross:  # one of the two is wrong: our own calculation shows which one
+        if pd.isna(own):
+            marked |= {"npf_net_persen", "npf_gross_persen"}
+        elif "npf_gross_persen" not in marked or net > own + 1:
+            marked.add("npf_net_persen")
+    return marked
+
+
 def ordinal(rank: float) -> str:
     """1 -> 1st. A size group has far fewer than 21 banks."""
     return f"{rank:.0f}{ {1: 'st', 2: 'nd', 3: 'rd'}.get(rank, 'th') }"
@@ -234,13 +254,12 @@ def show_ranks(row: pd.Series, banks: pd.DataFrame) -> None:
         middle[label] = percent(values[~doubtful].median())
     st.dataframe(pd.concat([table, pd.DataFrame([middle])]), hide_index=True)
     st.caption(
-        f"Total assets of {size} banks: {SIZES[size]} in their latest quarter. 1st is best. The "
-        f"rank covers only the {banks['bank_name'].nunique()} banks on this page, not all BPRS, "
-        "and needs at least 5 banks with a value. ROA, BOPO and NPF gross are our own "
-        "calculation with one formula for every bank, so they can differ from the published "
-        "ratios. KPMM, FDR and cash ratio are as published and have no rank, because more is "
-        "not always better. Look at the three ranks together: one-off income can lift ROA and "
-        "BOPO of a bank in trouble."
+        f"1st is best. The rank covers only the {banks['bank_name'].nunique()} banks on this "
+        "page, not all BPRS, and needs at least 5 banks with a value. ROA, BOPO and NPF gross are "
+        "our own calculation with one formula for every bank, so they can differ from the "
+        "published ratios. KPMM, FDR and cash ratio are as published and have no rank, because "
+        "more is not always better. Look at the three ranks together: one-off income can lift ROA "
+        "and BOPO of a bank in trouble."
     )
 
 
@@ -248,32 +267,60 @@ def quarter_name(period: pd.Period) -> str:
     return f"{period.year}-Q{period.quarter}"
 
 
-def trend(history: pd.DataFrame, column: str, title: str, unit: str, scale: float) -> alt.Chart:
-    """Bars per quarter. Quarters without data keep an empty place on the axis."""
+def trend(
+    history: pd.DataFrame,
+    column: str,
+    title: str,
+    unit: str,
+    scale: float,
+    groups: dict[str, pd.DataFrame] | None = None,
+) -> alt.Chart | alt.LayerChart:
+    """Bars per quarter. Quarters without data keep an empty place on the axis.
+
+    groups: name -> its banks. Adds a line with the median of each group (at most two).
+    """
     periods = pd.PeriodIndex(pd.to_datetime(history["period"]), freq="Q")
     axis = [quarter_name(p) for p in pd.period_range(periods.min(), periods.max(), freq="Q")]
     points = pd.DataFrame({"Quarter": history["quarter"], "Value": history[column] / scale})
     dark = st.context.theme.type == "dark"
+    colors = ["#338ced", "#f08a4b", "#f2f2f2"] if dark else ["#257de0", "#d9581c", "#1f1f1f"]
     labels = {"labelAngle": 0}
     if len(axis) > 8:  # no room for every quarter: write only the year, below its Q1
         labels |= {
             "values": [name for name in axis if name.endswith("Q1")],
             "labelExpr": "slice(datum.value, 0, 4)",
         }
-    return (
+    x = alt.X("Quarter:N", scale=alt.Scale(domain=axis), title=None, axis=labels)
+    y = alt.Y("Value:Q", title=unit, axis={"tickCount": 4})
+    value = alt.Tooltip("Value:Q", title=unit, format=",.2f")
+    bars = (
         alt.Chart(points.dropna(), title=title)
         .mark_bar(
-            color="#338ced" if dark else "#257de0",
+            color=colors[0],
             width={"band": 0.7},  # share of the room per quarter, so bars fit every screen
             cornerRadiusEnd=2,
         )
-        .encode(
-            x=alt.X("Quarter:N", scale=alt.Scale(domain=axis), title=None, axis=labels),
-            y=alt.Y("Value:Q", title=unit, axis={"tickCount": 4}),
-            tooltip=["Quarter", alt.Tooltip("Value:Q", title=unit, format=",.2f")],
-        )
-        .properties(height=CHART_HEIGHT)
+        .encode(x=x, y=y, tooltip=["Quarter", value])
     )
+    if not groups:
+        return bars.properties(height=CHART_HEIGHT)
+
+    names = ["This bank", *(f"Median of {name}" for name in groups)]
+    color = alt.Color(
+        "Series:N",
+        scale=alt.Scale(domain=names, range=colors[: len(names)]),
+        legend=alt.Legend(orient="top", title=None, columns=2),  # fits on a phone
+    )
+    layers = [bars.transform_calculate(Series=f"'{names[0]}'").encode(color=color)]
+    for name, banks in zip(names[1:], groups.values(), strict=True):
+        medians = (banks.groupby("quarter")[column].median() / scale).reindex(axis).dropna()
+        layers.append(
+            alt.Chart(pd.DataFrame({"Quarter": medians.index, "Value": medians.values}))
+            .mark_line(strokeWidth=2.5, point={"size": 30})
+            .transform_calculate(Series=f"'{name}'")
+            .encode(x=x, y=y, color=color, tooltip=["Series:N", "Quarter:N", value])
+        )
+    return alt.layer(*layers).properties(height=MAIN_CHART_HEIGHT)
 
 
 st.set_page_config(page_title="BPRS dashboard", page_icon="🏦", layout="wide")
@@ -296,10 +343,16 @@ quarter = quarter_filter.selectbox("Quarter", history["quarter"])
 compare = compare_filter.selectbox("Compare with", COMPARISONS)
 selected = history[history["quarter"] == quarter].iloc[0]
 
+size = selected["size_group"]
+same_size = data[data["size_group"] == size] if pd.notna(size) else None
+groups = {} if same_size is None else {f"{size} banks": same_size}
+groups["all banks"] = data
 left, right = st.columns(2)
 with left:
     st.subheader("Trend")
-    st.altair_chart(trend(history, "total_aset_rupiah", "Total assets", "billion rupiah", 1e9))
+    st.altair_chart(
+        trend(history, "total_aset_rupiah", "Total assets", "billion rupiah", 1e9, groups)
+    )
     profit, financing = st.columns(2)
     profit.altair_chart(
         trend(
@@ -327,6 +380,15 @@ st.caption(
     "An empty place in a chart means the report is missing at OJK or the figure cannot be "
     "calculated."
 )
+if same_size is not None:
+    limits = ", ".join(f"**{name}** {limit}" for name, limit in SIZES.items())
+    st.caption(
+        f"Size groups by total assets: {limits}. This bank is in the group **{size}**. "
+        "The latest quarter of a bank decides its group for all quarters. The limits are our own, "
+        "not an official OJK classification. The median is the bank in the middle: half of the "
+        f"banks are larger, half are smaller. All banks means the {data['bank_name'].nunique()} "
+        "banks on this page."
+    )
 
 st.subheader(f"Other figures, {quarter}")
 if selected["rasio_meragukan"]:
@@ -336,17 +398,22 @@ if selected["rasio_meragukan"]:
         icon="⚠️",
     )
 other_cards(selected)
-if pd.notna(selected["size_group"]):
+if same_size is not None:
     show_ranks(selected, data)
 
 st.subheader("All available quarters")
 table = pd.DataFrame({"Quarter": history["quarter"]})
-table["Note"] = history["rasio_meragukan"].map({True: "⚠️ Ratios doubtful", False: ""})
+doubtful = [doubtful_ratios(row) for _, row in history.iterrows()]
 for name, (label, _) in AMOUNTS.items():
     table[label] = history[name].map(rupiah)
 for name, (label, _) in RATIOS.items():
-    table[label] = history[name].map(percent)
+    marks = [" ⚠️" if name in marked else "" for marked in doubtful]
+    table[label] = history[name].map(percent) + marks
 st.dataframe(table, hide_index=True)
+st.caption(
+    "⚠️ marks a published ratio that is impossible or far from what the bank's other reports "
+    "give. Choose the quarter at the top of the page to read the reason."
+)
 
 st.caption(
     "Source: quarterly reports published by OJK (cfs.ojk.go.id), marked 'unaudited by OJK'. "
